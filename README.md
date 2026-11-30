@@ -27,6 +27,7 @@ Example projects demonstrating [Render Workflows](https://render.com/docs/workfl
 | [claude-agent-sdk](./claude-agent-sdk) | Support-ticket triage agent built with the Claude Agent SDK, run as a task |
 | [ai-chat-turns](./ai-chat-turns) | Chat app where each turn is a workflow task, with an Express API and Postgres |
 | [order-saga](./order-saga) | Checkout flow with checkpointed steps that refunds and releases stock when a later step fails |
+| [batch-enrichment](./batch-enrichment) | Enrich every row of a CSV through the OpenAI Batch API, with a 24-hour wait on the flex plan |
 
 ## Getting started
 
