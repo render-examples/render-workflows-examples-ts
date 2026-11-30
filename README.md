@@ -12,6 +12,15 @@ Example projects demonstrating [Render Workflows](https://render.com/docs/workfl
 | [file-processing](./file-processing) | File ingestion with validation, parsing, and transformation |
 | [openai-agent](./openai-agent) | AI-powered workflow using OpenAI for text analysis |
 | [file-analyzer](./file-analyzer) | Two-service architecture: API gateway + workflow service for CSV analysis |
+| [sandbox-fanout](./sandbox-fanout) | Run untrusted jobs in parallel, one Render Sandbox per job |
+| [web-service-api](./web-service-api) | The smallest correct web service in front of a workflow: start a task, return 202, read its status and result |
+| [monte-carlo](./monte-carlo) | Price an option with tens of millions of simulated paths, fanned out across 8 CPU / 32 GB task runs |
+| [webhook-processing](./webhook-processing) | GitHub webhook receiver that verifies signatures, acks fast, and processes each delivery exactly once in a retrying task |
+| [voice-pipeline](./voice-pipeline) | Answer a recorded voice message with speech-to-text, an LLM reply and text-to-speech, each as its own task |
+| [vercel-ai-sdk](./vercel-ai-sdk) | Support-ticket triage agent whose tool loop runs with the Vercel AI SDK, run as a task |
+| [idempotent-side-effects](./idempotent-side-effects) | Retry an LLM call without repeating a refund credit, with idempotency keys and Postgres |
+| [llm-evals](./llm-evals) | Compare OpenAI and Anthropic models with an LLM judge and a scorecard per model |
+| [content-moderation](./content-moderation) | Moderate user posts (text and images) with the OpenAI moderation endpoint: approve, flag for review, or reject |
 | [postgres-backfill](./postgres-backfill) | Resumable Postgres backfill as a flow, one checkpointed step per chunk |
 
 ## Getting started
@@ -27,7 +36,7 @@ npm start
 
 ## Prerequisites
 
-- Node.js 18+
+- Node.js 18+ (22+ for `voice-pipeline`, `vercel-ai-sdk`, `idempotent-side-effects`, `llm-evals`, `content-moderation`)
 - A [Render](https://render.com) account (for deployment)
 
 ## Deploying to Render
