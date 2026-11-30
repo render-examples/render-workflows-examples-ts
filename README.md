@@ -16,6 +16,7 @@ Example projects demonstrating [Render Workflows](https://render.com/docs/workfl
 | [web-service-api](./web-service-api) | The smallest correct web service in front of a workflow: start a task, return 202, read its status and result |
 | [monte-carlo](./monte-carlo) | Price an option with tens of millions of simulated paths, fanned out across 8 CPU / 32 GB task runs |
 | [webhook-processing](./webhook-processing) | GitHub webhook receiver that verifies signatures, acks fast, and processes each delivery exactly once in a retrying task |
+| [voice-pipeline](./voice-pipeline) | Answer a recorded voice message with speech-to-text, an LLM reply and text-to-speech, each as its own task |
 
 ## Getting started
 
@@ -30,7 +31,7 @@ npm start
 
 ## Prerequisites
 
-- Node.js 18+
+- Node.js 18+ (22+ for `voice-pipeline`)
 - A [Render](https://render.com) account (for deployment)
 
 ## Deploying to Render
