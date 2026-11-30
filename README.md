@@ -10,7 +10,7 @@ Example projects demonstrating [Render Workflows](https://render.com/docs/workfl
 | [etl-job](./etl-job) | Extract, transform, load pipeline with retry handling |
 | [data-pipeline](./data-pipeline) | Multi-source data pipeline with enrichment and segmentation |
 | [file-processing](./file-processing) | File ingestion with validation, parsing, and transformation |
-| [openai-agent](./openai-agent) | AI-powered workflow using OpenAI for text analysis |
+| [openai-agent](./openai-agent) | Customer support agent whose loop runs as workflow tasks (OpenAI Responses API) |
 | [file-analyzer](./file-analyzer) | Two-service architecture: API gateway + workflow service for CSV analysis |
 | [sandbox-fanout](./sandbox-fanout) | Run untrusted jobs in parallel, one Render Sandbox per job |
 | [web-service-api](./web-service-api) | The smallest correct web service in front of a workflow: start a task, return 202, read its status and result |
@@ -21,6 +21,11 @@ Example projects demonstrating [Render Workflows](https://render.com/docs/workfl
 | [idempotent-side-effects](./idempotent-side-effects) | Retry an LLM call without repeating a refund credit, with idempotency keys and Postgres |
 | [llm-evals](./llm-evals) | Compare OpenAI and Anthropic models with an LLM judge and a scorecard per model |
 | [content-moderation](./content-moderation) | Moderate user posts (text and images) with the OpenAI moderation endpoint: approve, flag for review, or reject |
+| [openai-agents-sdk](./openai-agents-sdk) | Support-ticket triage agent built with the OpenAI Agents SDK, run as a task |
+| [pdf-extraction](./pdf-extraction) | Extract invoice fields from text-layer PDFs with an LLM, with page numbers, exceptions for review, and a Postgres upsert |
+| [batch-ocr](./batch-ocr) | OCR over many scanned PDFs with Tesseract and Poppler on a Docker-based workflow service |
+| [claude-agent-sdk](./claude-agent-sdk) | Support-ticket triage agent built with the Claude Agent SDK, run as a task |
+| [ai-chat-turns](./ai-chat-turns) | Chat app where each turn is a workflow task, with an Express API and Postgres |
 | [order-saga](./order-saga) | Checkout flow with checkpointed steps that refunds and releases stock when a later step fails |
 
 ## Getting started
@@ -36,7 +41,7 @@ npm start
 
 ## Prerequisites
 
-- Node.js 18+ (22+ for `voice-pipeline`, `vercel-ai-sdk`, `idempotent-side-effects`, `llm-evals`, `content-moderation`)
+- Node.js 18+ (22+ for `voice-pipeline`, `vercel-ai-sdk`, `idempotent-side-effects`, `llm-evals`, `content-moderation`, `openai-agent`, `openai-agents-sdk`, `pdf-extraction`, `ai-chat-turns`)
 - A [Render](https://render.com) account (for deployment)
 
 ## Deploying to Render
