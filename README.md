@@ -21,6 +21,7 @@ Example projects demonstrating [Render Workflows](https://render.com/docs/workfl
 | [idempotent-side-effects](./idempotent-side-effects) | Retry an LLM call without repeating a refund credit, with idempotency keys and Postgres |
 | [llm-evals](./llm-evals) | Compare OpenAI and Anthropic models with an LLM judge and a scorecard per model |
 | [content-moderation](./content-moderation) | Moderate user posts (text and images) with the OpenAI moderation endpoint: approve, flag for review, or reject |
+| [openai-agents-sdk](./openai-agents-sdk) | Support-ticket triage agent built with the OpenAI Agents SDK, run as a task |
 
 ## Getting started
 
@@ -35,7 +36,7 @@ npm start
 
 ## Prerequisites
 
-- Node.js 18+ (22+ for `voice-pipeline`, `vercel-ai-sdk`, `idempotent-side-effects`, `llm-evals`, `content-moderation`, `openai-agent`)
+- Node.js 18+ (22+ for `voice-pipeline`, `vercel-ai-sdk`, `idempotent-side-effects`, `llm-evals`, `content-moderation`, `openai-agent`, `openai-agents-sdk`)
 - A [Render](https://render.com) account (for deployment)
 
 ## Deploying to Render
