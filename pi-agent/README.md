@@ -68,10 +68,10 @@ render workflows tasks runs start runPi --local \
 
 | Field | Required | Meaning |
 |---|---|---|
-| `repoUrl` | Yes | HTTPS URL of the repository to clone |
+| `repoUrl` | Yes | `https://` URL of the repository to clone, without credentials in it |
 | `ticket` | Yes | A ticket in the shape of the ones in `tickets.json` |
 | `ref` | No | Branch or tag to clone. Defaults to the repository's default branch |
-| `subdir` | No | Folder the agent works in. Defaults to the repository root |
+| `subdir` | No | Folder the agent works in, inside the repository. Defaults to the repository root |
 
 The result holds the patch, the changed files, and Pi's summary of the change:
 
@@ -99,9 +99,9 @@ render workflows tasks runs start runPiBatch --local --input="[$(node -e '
 
 ### Pushing a branch
 
-Changes bigger than `MAX_PATCH_BYTES` (default 20000) are committed to a branch named `pi/<ticket-id>` and pushed to the cloned repository, and the result is `{"kind": "branch", "name": "pi/tck-1001", ...}`. Pushing needs `GITHUB_TOKEN` and a repository you can write to, so point `repoUrl` at your own repository or a fork. To try it with a small change, set `MAX_PATCH_BYTES=0`.
+Changes bigger than `MAX_PATCH_BYTES` (default 20000) are committed to a new branch named `pi/<ticket-id>` (lowercased, with characters git doesn't allow in branch names replaced by `-`) and pushed to the cloned repository, and the result is `{"kind": "branch", "name": "pi/tck-1001", ...}`. Pushing needs `GITHUB_TOKEN` and a repository you can write to, so point `repoUrl` at your own repository or a fork. To try it with a small change, set `MAX_PATCH_BYTES=0`.
 
-If the push fails, for example because `GITHUB_TOKEN` is missing or can't write to the repository, `runPi` returns `{"kind": "pushFailed", "error": ..., "patch": ...}` so the change isn't lost.
+The push only creates the branch. If `pi/<ticket-id>` already exists, the push fails rather than overwriting it. Delete the old branch to rerun a ticket. If the push fails, for example because the branch exists or `GITHUB_TOKEN` is missing or can't write to the repository, `runPi` returns `{"kind": "pushFailed", "error": ..., "patch": ...}` so the change isn't lost.
 
 ## Deploy to Render
 
@@ -130,6 +130,14 @@ export WORKFLOW_SLUG=your-workflow-slug   # defaults to pi-agent
 npm run build && npm run client
 ```
 
+By default the client points the agent at `pi-agent/sample-app` in this repository. To use your own repository, also set:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `REPO_URL` | `https://github.com/render-examples/render-workflows-examples-ts` | Repository to clone, passed as `repoUrl` |
+| `REPO_REF` | The repository's default branch | Branch or tag to clone, passed as `ref` |
+| `REPO_SUBDIR` | `pi-agent/sample-app` | Folder the agent works in, passed as `subdir`. Set it to an empty string for the repository root |
+
 The core of it:
 
 ```typescript
@@ -148,15 +156,15 @@ if (run.status === "completed") {
 
 ## Limits and gotchas
 
-- **The agent can't run commands.** `runPi` enables Pi's `read`, `edit`, `write` and `ls` tools, and not `bash`. With `bash`, the model could run any command in the task, including reading `ANTHROPIC_API_KEY` and `GITHUB_TOKEN` from the environment, and instructions in a cloned repository can steer the model. Pi's `grep` and `find` tools are also off: they download ripgrep and fd from GitHub on first use. See Pi's [security notes](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/security.md) before you enable more.
+- **The agent only reaches files in the clone.** Instructions in a cloned repository can steer the model, so the agent is limited to what it needs. `runPi` gives it Pi's `read`, `edit`, `write` and `ls` tools, replaced by copies that refuse any path outside the clone or inside its `.git` folder, after following symlinks. Pi's own versions accept any absolute path or `~`, so they could read `/proc/self/environ`, which holds `ANTHROPIC_API_KEY` and `GITHUB_TOKEN`, and copy it into the patch. `bash` is off, so the agent can't run commands. `grep` and `find` are off too: they download ripgrep and fd from GitHub on first use. See Pi's [security notes](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/security.md) before you enable more.
 - **Only context files load from the clone.** Pi reads the repository's `AGENTS.md` or `CLAUDE.md` for its conventions. Extensions, skills and prompt templates are off, because they can run code from the cloned repository.
-- **A retry reruns the whole agent.** `runPi` retries once, which clones again and repeats every model call. Its one write, the push, is the last step and goes to a fixed branch name, so a rerun overwrites the same branch instead of adding a second one. A failed push is returned, not raised, so it's never retried on its own. See [retries](https://render.com/docs/workflows-defining-tasks#retry-settings).
+- **A retry reruns the whole agent.** `runPi` retries once, which clones again and repeats every model call. Its one write, the push, is the last step and only creates a new branch, so it never overwrites one. A failed push is returned, not raised, so it's never retried on its own. See [retries](https://render.com/docs/workflows-defining-tasks#retry-settings).
 - **Timeouts apply per attempt.** `timeoutSeconds: 900` bounds each attempt of `runPi`, and a retry gets a fresh 900 seconds. `AGENT_MAX_TURNS` (default 20) stops a run that keeps going. See [timeouts](https://render.com/docs/workflows-defining-tasks#timeout).
 - **Arguments are capped at 4 MB.** The combined arguments of a task run can't exceed 4 MB, so pass a repository URL, not its files. See [limits](https://render.com/docs/workflows-limits).
 - **Fan-out meets Anthropic rate limits.** `runPiBatch` starts every ticket at once. A 429 or 5xx from Anthropic raises, and Render retries that ticket once. For large batches, fan out in chunks.
-- **Errors a retry can't fix are returned, not raised.** A missing `ANTHROPIC_API_KEY`, a model Pi doesn't know, an Anthropic 400/401/403/404/422, a repository that can't be cloned (HTTP 401/403/404), a missing `subdir`, and hitting `AGENT_MAX_TURNS` come back as `{"kind": "error", "error": ...}`.
+- **Errors a retry can't fix are returned, not raised.** A missing `ANTHROPIC_API_KEY`, a model Pi doesn't know, an Anthropic 400/401/403/404/422, a `repoUrl` that isn't a plain `https://` URL, a repository that can't be cloned (HTTP 401/403/404), a `subdir` that's missing or outside the repository, and hitting `AGENT_MAX_TURNS` come back as `{"kind": "error", "error": ...}`.
 - **Pi's own retries are off.** Render's retry policy is the only one.
-- **Git credentials come from `GITHUB_TOKEN` only.** `runPi` clears any credential helper configured on the machine, then hands `GITHUB_TOKEN` to git through its own helper, so the token never shows up in a command line or a remote URL. Don't put a token in `repoUrl`: Pi could read it from the clone's `.git/config`.
+- **`GITHUB_TOKEN` only goes to github.com.** `runPi` clears any credential helper configured on the machine, then hands `GITHUB_TOKEN` to git through its own helper for `https://github.com` only, so the token never goes to another host and never shows up in a command line or a remote URL. A `repoUrl` on another host is cloned without credentials, so it must be public, and its branches can't be pushed. Git may only use HTTPS, and git hooks are off. `runPi` rejects a `repoUrl` with credentials in it.
 
 ## Links
 

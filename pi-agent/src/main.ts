@@ -9,17 +9,22 @@
  * Git work uses the git CLI, which Render's native Node runtime includes.
  */
 import { execFile } from "node:child_process";
-import { existsSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
+import { constants } from "node:fs";
+import { access, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 import {
   createAgentSession,
+  createEditToolDefinition,
+  createLsToolDefinition,
+  createReadToolDefinition,
+  createWriteToolDefinition,
   DefaultResourceLoader,
   ModelRuntime,
   SessionManager,
   SettingsManager,
+  type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 import { task, type TaskContext } from "@renderinc/sdk/workflows";
 
@@ -35,10 +40,13 @@ const MAX_TURNS = Number(process.env.AGENT_MAX_TURNS ?? "20");
 // to a branch instead.
 const MAX_PATCH_BYTES = Number(process.env.MAX_PATCH_BYTES ?? "20000");
 
-// Pi's built-in tools, minus bash. Without bash the agent can read and edit
-// files in the clone, but it can't run commands, so it can't read this
-// service's environment variables (your API key and push token).
+// The tools the agent gets: Pi's read, edit, write and ls, replaced by copies
+// that only reach files inside the clone (see confinedTools). There's no bash,
+// so the agent can't run commands.
 const TOOLS = ["read", "edit", "write", "ls"];
+
+// The only host GITHUB_TOKEN is ever sent to.
+const TOKEN_HOST = "github.com";
 
 // Provider HTTP statuses that mean the request itself is wrong: bad key,
 // unknown model, invalid input. A retry can't fix them, so runPi returns them
@@ -92,15 +100,24 @@ const execFileAsync = promisify(execFile);
 
 // Runs git in `cwd` and returns its output. Credential helpers configured on
 // the machine are cleared, so git only ever uses GITHUB_TOKEN. When it's set, a
-// helper hands it to git for clones and pushes, so the token never appears in a
-// command line or a remote URL. GitHub accepts a token as the password with any
-// username.
+// helper hands it to git for https://github.com only, so the token never goes
+// to another host and never appears in a command line or a remote URL. GitHub
+// accepts a token as the password with any username. Git may only use HTTPS,
+// and hooks are off, so nothing in the clone can make git run a program.
 async function runGit(cwd: string, args: string[]): Promise<string> {
-  const auth = ["-c", "credential.helper="];
+  const config = [
+    "-c", "credential.helper=",
+    "-c", "protocol.allow=never",
+    "-c", "protocol.https.allow=always",
+    "-c", "core.hooksPath=/dev/null",
+  ];
   if (process.env.GITHUB_TOKEN) {
-    auth.push("-c", 'credential.helper=!f() { echo username=x-access-token; echo "password=$GITHUB_TOKEN"; }; f');
+    config.push(
+      "-c",
+      `credential.https://${TOKEN_HOST}.helper=!f() { echo username=x-access-token; echo "password=$GITHUB_TOKEN"; }; f`,
+    );
   }
-  const { stdout } = await execFileAsync("git", [...auth, ...args], {
+  const { stdout } = await execFileAsync("git", [...config, ...args], {
     cwd,
     // Fail instead of waiting for a username and password on a terminal.
     env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
@@ -131,9 +148,110 @@ function errorStatus(message: string | undefined): number | undefined {
 // throwing, because a thrown error always retries.
 class PermanentError extends Error {}
 
+// Resolves `path` to its real location, following symlinks, even if the file
+// doesn't exist yet: it resolves the deepest folder that does exist and adds
+// the rest of the path to it.
+async function realLocation(path: string): Promise<string> {
+  const rest: string[] = [];
+  let current = resolve(path);
+  for (;;) {
+    try {
+      return join(await realpath(current), ...rest);
+    } catch (error) {
+      const parent = dirname(current);
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT" || parent === current) throw error;
+      rest.unshift(basename(current));
+      current = parent;
+    }
+  }
+}
+
+// Returns the real location of `path` if it's inside `root` and not in its
+// .git folder, and throws otherwise. Resolving symlinks first means a link in
+// the clone can't point the agent at a file outside it.
+async function insideRoot(root: string, path: string): Promise<string> {
+  const real = await realLocation(path);
+  const rel = relative(root, real);
+  if (rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel) || rel.split(sep)[0] === ".git") {
+    throw new Error(`${path} is outside the repository, so the agent can't use it`);
+  }
+  return real;
+}
+
+// Pi's read, edit, write and ls tools resolve absolute paths and ~ anywhere
+// on the machine, so on their own they could read /proc/self/environ, which
+// holds ANTHROPIC_API_KEY and GITHUB_TOKEN, and copy it into the patch. These
+// copies, registered under the same names, only reach files inside the clone.
+async function confinedTools(cwd: string, repoDir: string): Promise<ToolDefinition[]> {
+  const root = await realpath(repoDir);
+  const inside = (path: string) => insideRoot(root, path);
+  return [
+    createReadToolDefinition(cwd, {
+      operations: {
+        readFile: async (path) => readFile(await inside(path)),
+        access: async (path) => access(await inside(path), constants.R_OK),
+      },
+    }),
+    createEditToolDefinition(cwd, {
+      operations: {
+        readFile: async (path) => readFile(await inside(path)),
+        writeFile: async (path, content) => writeFile(await inside(path), content),
+        access: async (path) => access(await inside(path), constants.R_OK | constants.W_OK),
+      },
+    }),
+    createWriteToolDefinition(cwd, {
+      operations: {
+        writeFile: async (path, content) => writeFile(await inside(path), content),
+        mkdir: async (dir) => void (await mkdir(await inside(dir), { recursive: true })),
+      },
+    }),
+    createLsToolDefinition(cwd, {
+      operations: {
+        exists: async (path) => {
+          const real = await inside(path);
+          return stat(real).then(() => true, () => false);
+        },
+        stat: async (path) => stat(await inside(path)),
+        readdir: async (path) => readdir(await inside(path)),
+      },
+    }),
+    // Each definition is typed by its own input schema; customTools takes the
+    // general type.
+  ] as unknown as ToolDefinition[];
+}
+
+// The HTTPS URL to clone, or a PermanentError. Only https URLs without
+// credentials are accepted: git could otherwise read local paths, and a token
+// in the URL would end up in the clone's .git/config.
+function checkRepoUrl(repoUrl: string): void {
+  let url: URL;
+  try {
+    url = new URL(repoUrl);
+  } catch {
+    throw new PermanentError(`repoUrl isn't a URL: ${repoUrl}`);
+  }
+  if (url.protocol !== "https:") throw new PermanentError(`repoUrl must be an https URL: ${repoUrl}`);
+  if (url.username || url.password) {
+    throw new PermanentError("repoUrl must not contain credentials. Set GITHUB_TOKEN instead");
+  }
+}
+
+// The branch name for a ticket: pi/ plus the ticket ID, lowercased, with
+// anything that isn't a letter, digit, dot, dash or underscore replaced.
+function branchName(ticketId: string): string {
+  const slug = ticketId
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, "-")
+    .replace(/\.{2,}/g, ".")
+    .replace(/^[.-]+|[.-]+$/g, "")
+    .replace(/\.lock$/, "")
+    .slice(0, 60);
+  return `pi/${slug || "ticket"}`;
+}
+
 // Runs Pi in `cwd` until it settles and returns its summary. Throws
 // PermanentError for errors a retry can't fix, and a plain Error otherwise.
-async function runAgent(cwd: string, agentDir: string, prompt: string): Promise<string> {
+async function runAgent(cwd: string, repoDir: string, agentDir: string, prompt: string): Promise<string> {
   // Keep Pi's state (credentials file, settings) in a temporary directory
   // instead of ~/.pi, and nothing on disk outlives the run.
   const modelRuntime = await ModelRuntime.create({
@@ -174,6 +292,7 @@ async function runAgent(cwd: string, agentDir: string, prompt: string): Promise<
     settingsManager,
     sessionManager: SessionManager.inMemory(cwd),
     tools: TOOLS,
+    customTools: await confinedTools(cwd, repoDir),
   });
 
   let turns = 0;
@@ -219,9 +338,9 @@ async function stagedPatch(dir: string): Promise<{ patch: string; files: string[
   return { patch, files };
 }
 
-// Commits the staged changes on a new branch and pushes it. The branch name
-// comes from the ticket, so a retried run overwrites the same branch instead of
-// creating a second one.
+// Commits the staged changes on a new branch and pushes it. The push only
+// creates the branch: if a branch with that name already exists, the push
+// fails and runPi returns the patch instead of overwriting it.
 async function pushBranch(dir: string, name: string, ticket: Ticket): Promise<void> {
   if (!process.env.GITHUB_TOKEN) throw new Error("GITHUB_TOKEN is not set, so the branch can't be pushed");
   await runGit(dir, ["checkout", "-b", name]);
@@ -235,15 +354,15 @@ async function pushBranch(dir: string, name: string, ticket: Ticket): Promise<vo
     "--message",
     `Fix ${ticket.id}: ${ticket.subject}`,
   ]);
-  await runGit(dir, ["push", "--force", "origin", `HEAD:refs/heads/${name}`]);
+  await runGit(dir, ["push", `--force-with-lease=refs/heads/${name}:`, "origin", `HEAD:refs/heads/${name}`]);
 }
 
 // ---- Tasks ----
 
 // runPi calls the model provider and clones over the network, so it retries
 // once if an attempt fails. A retry reruns the whole agent on a fresh clone.
-// Its only write is the push, which is its last step, goes to a fixed branch
-// name, and returns failures instead of throwing, so a push is never retried
+// Its only write is the push, which is its last step, only creates a new
+// branch, and returns failures instead of throwing, so a push is never retried
 // on its own.
 const runPi = task(
   {
@@ -259,6 +378,11 @@ const runPi = task(
     if (!process.env.ANTHROPIC_API_KEY) {
       // A setup problem a retry can't fix, so return it instead of throwing.
       return { ticket_id: ticketId, kind: "error", error: "ANTHROPIC_API_KEY is not set" };
+    }
+    try {
+      checkRepoUrl(input.repoUrl);
+    } catch (error) {
+      return { ticket_id: ticketId, kind: "error", error: (error as Error).message };
     }
     console.log(`[PI] ${ticketId}: ${input.ticket.subject} (${input.repoUrl})`);
 
@@ -278,14 +402,24 @@ const runPi = task(
         throw new Error(`git clone failed: ${message}`);
       }
 
-      const cwd = input.subdir ? join(repoDir, input.subdir) : repoDir;
-      if (!existsSync(cwd)) {
-        return { ticket_id: ticketId, kind: "error", error: `No folder ${input.subdir} in the repository` };
+      // The folder the agent works in must be inside the clone, so a subdir
+      // like "../.." can't point it elsewhere.
+      let cwd = repoDir;
+      if (input.subdir) {
+        try {
+          cwd = await insideRoot(await realpath(repoDir), join(repoDir, input.subdir));
+        } catch {
+          return { ticket_id: ticketId, kind: "error", error: `subdir ${input.subdir} is outside the repository` };
+        }
+        const isFolder = await stat(cwd).then((s) => s.isDirectory(), () => false);
+        if (!isFolder) {
+          return { ticket_id: ticketId, kind: "error", error: `No folder ${input.subdir} in the repository` };
+        }
       }
 
       let summary: string;
       try {
-        summary = await runAgent(cwd, agentDir, formatTicket(input.ticket));
+        summary = await runAgent(cwd, repoDir, agentDir, formatTicket(input.ticket));
       } catch (error) {
         if (error instanceof PermanentError) {
           console.error(`[PI] ${ticketId}: ${error.message}, not retrying`);
@@ -304,7 +438,7 @@ const runPi = task(
         return { ticket_id: ticketId, kind: "diff", patch, files, summary };
       }
 
-      const branch = `pi/${ticketId.toLowerCase()}`;
+      const branch = branchName(ticketId);
       try {
         await pushBranch(repoDir, branch, input.ticket);
       } catch (error) {
