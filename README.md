@@ -10,7 +10,7 @@ Example projects demonstrating [Render Workflows](https://render.com/docs/workfl
 | [etl-job](./etl-job) | Extract, transform, load pipeline with retry handling |
 | [data-pipeline](./data-pipeline) | Multi-source data pipeline with enrichment and segmentation |
 | [file-processing](./file-processing) | File ingestion with validation, parsing, and transformation |
-| [openai-agent](./openai-agent) | AI-powered workflow using OpenAI for text analysis |
+| [openai-agent](./openai-agent) | Customer support agent whose loop runs as workflow tasks (OpenAI Responses API) |
 | [file-analyzer](./file-analyzer) | Two-service architecture: API gateway + workflow service for CSV analysis |
 | [sandbox-fanout](./sandbox-fanout) | Run untrusted jobs in parallel, one Render Sandbox per job |
 | [web-service-api](./web-service-api) | The smallest correct web service in front of a workflow: start a task, return 202, read its status and result |
@@ -36,7 +36,7 @@ npm start
 
 ## Prerequisites
 
-- Node.js 18+ (22+ for `voice-pipeline`, `vercel-ai-sdk`, `idempotent-side-effects`, `llm-evals`, `content-moderation`, `openai-agents-sdk`)
+- Node.js 18+ (22+ for `voice-pipeline`, `vercel-ai-sdk`, `idempotent-side-effects`, `llm-evals`, `content-moderation`, `openai-agent`, `openai-agents-sdk`)
 - A [Render](https://render.com) account (for deployment)
 
 ## Deploying to Render
