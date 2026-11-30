@@ -22,6 +22,7 @@ Example projects demonstrating [Render Workflows](https://render.com/docs/workfl
 | [llm-evals](./llm-evals) | Compare OpenAI and Anthropic models with an LLM judge and a scorecard per model |
 | [content-moderation](./content-moderation) | Moderate user posts (text and images) with the OpenAI moderation endpoint: approve, flag for review, or reject |
 | [openai-agents-sdk](./openai-agents-sdk) | Support-ticket triage agent built with the OpenAI Agents SDK, run as a task |
+| [pdf-extraction](./pdf-extraction) | Extract invoice fields from text-layer PDFs with an LLM, with page numbers, exceptions for review, and a Postgres upsert |
 
 ## Getting started
 
@@ -36,7 +37,7 @@ npm start
 
 ## Prerequisites
 
-- Node.js 18+ (22+ for `voice-pipeline`, `vercel-ai-sdk`, `idempotent-side-effects`, `llm-evals`, `content-moderation`, `openai-agent`, `openai-agents-sdk`)
+- Node.js 18+ (22+ for `voice-pipeline`, `vercel-ai-sdk`, `idempotent-side-effects`, `llm-evals`, `content-moderation`, `openai-agent`, `openai-agents-sdk`, `pdf-extraction`)
 - A [Render](https://render.com) account (for deployment)
 
 ## Deploying to Render
