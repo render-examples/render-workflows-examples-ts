@@ -20,6 +20,7 @@ Example projects demonstrating [Render Workflows](https://render.com/docs/workfl
 | [vercel-ai-sdk](./vercel-ai-sdk) | Support-ticket triage agent whose tool loop runs with the Vercel AI SDK, run as a task |
 | [idempotent-side-effects](./idempotent-side-effects) | Retry an LLM call without repeating a refund credit, with idempotency keys and Postgres |
 | [llm-evals](./llm-evals) | Compare OpenAI and Anthropic models with an LLM judge and a scorecard per model |
+| [content-moderation](./content-moderation) | Moderate user posts (text and images) with the OpenAI moderation endpoint: approve, flag for review, or reject |
 
 ## Getting started
 
@@ -34,7 +35,7 @@ npm start
 
 ## Prerequisites
 
-- Node.js 18+ (22+ for `voice-pipeline`, `vercel-ai-sdk`, `idempotent-side-effects`, `llm-evals`)
+- Node.js 18+ (22+ for `voice-pipeline`, `vercel-ai-sdk`, `idempotent-side-effects`, `llm-evals`, `content-moderation`)
 - A [Render](https://render.com) account (for deployment)
 
 ## Deploying to Render
