@@ -13,6 +13,7 @@ Example projects demonstrating [Render Workflows](https://render.com/docs/workfl
 | [openai-agent](./openai-agent) | AI-powered workflow using OpenAI for text analysis |
 | [file-analyzer](./file-analyzer) | Two-service architecture: API gateway + workflow service for CSV analysis |
 | [sandbox-fanout](./sandbox-fanout) | Run untrusted jobs in parallel, one Render Sandbox per job |
+| [web-service-api](./web-service-api) | The smallest correct web service in front of a workflow: start a task, return 202, read its status and result |
 
 ## Getting started
 
