@@ -24,6 +24,7 @@ Example projects demonstrating [Render Workflows](https://render.com/docs/workfl
 | [openai-agents-sdk](./openai-agents-sdk) | Support-ticket triage agent built with the OpenAI Agents SDK, run as a task |
 | [pdf-extraction](./pdf-extraction) | Extract invoice fields from text-layer PDFs with an LLM, with page numbers, exceptions for review, and a Postgres upsert |
 | [batch-ocr](./batch-ocr) | OCR over many scanned PDFs with Tesseract and Poppler on a Docker-based workflow service |
+| [claude-agent-sdk](./claude-agent-sdk) | Support-ticket triage agent built with the Claude Agent SDK, run as a task |
 
 ## Getting started
 
