@@ -18,6 +18,7 @@ Example projects demonstrating [Render Workflows](https://render.com/docs/workfl
 | [webhook-processing](./webhook-processing) | GitHub webhook receiver that verifies signatures, acks fast, and processes each delivery exactly once in a retrying task |
 | [voice-pipeline](./voice-pipeline) | Answer a recorded voice message with speech-to-text, an LLM reply and text-to-speech, each as its own task |
 | [vercel-ai-sdk](./vercel-ai-sdk) | Support-ticket triage agent whose tool loop runs with the Vercel AI SDK, run as a task |
+| [idempotent-side-effects](./idempotent-side-effects) | Retry an LLM call without repeating a refund credit, with idempotency keys and Postgres |
 
 ## Getting started
 
@@ -32,7 +33,7 @@ npm start
 
 ## Prerequisites
 
-- Node.js 18+ (22+ for `voice-pipeline`, `vercel-ai-sdk`)
+- Node.js 18+ (22+ for `voice-pipeline`, `vercel-ai-sdk`, `idempotent-side-effects`)
 - A [Render](https://render.com) account (for deployment)
 
 ## Deploying to Render
