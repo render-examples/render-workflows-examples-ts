@@ -30,6 +30,7 @@ Example projects demonstrating [Render Workflows](https://render.com/docs/workfl
 | [batch-enrichment](./batch-enrichment) | Enrich every row of a CSV through the OpenAI Batch API, with a 24-hour wait on the flex plan |
 | [browser-screenshots](./browser-screenshots) | Check many web pages with headless Chromium (Playwright), one task run per URL with a concurrency cap |
 | [product-image-import](./product-image-import) | Bulk-import product images from URLs: WebP/AVIF variants with sharp, a blurhash and vision-model alt text per image |
+| [ffmpeg-transcode](./ffmpeg-transcode) | Video to HLS renditions and thumbnails with ffmpeg, one 4 CPU / 16 GB task run per video |
 
 ## Getting started
 
