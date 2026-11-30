@@ -25,6 +25,7 @@ Example projects demonstrating [Render Workflows](https://render.com/docs/workfl
 | [pdf-extraction](./pdf-extraction) | Extract invoice fields from text-layer PDFs with an LLM, with page numbers, exceptions for review, and a Postgres upsert |
 | [batch-ocr](./batch-ocr) | OCR over many scanned PDFs with Tesseract and Poppler on a Docker-based workflow service |
 | [claude-agent-sdk](./claude-agent-sdk) | Support-ticket triage agent built with the Claude Agent SDK, run as a task |
+| [ai-chat-turns](./ai-chat-turns) | Chat app where each turn is a workflow task, with an Express API and Postgres |
 
 ## Getting started
 
@@ -39,7 +40,7 @@ npm start
 
 ## Prerequisites
 
-- Node.js 18+ (22+ for `voice-pipeline`, `vercel-ai-sdk`, `idempotent-side-effects`, `llm-evals`, `content-moderation`, `openai-agent`, `openai-agents-sdk`, `pdf-extraction`)
+- Node.js 18+ (22+ for `voice-pipeline`, `vercel-ai-sdk`, `idempotent-side-effects`, `llm-evals`, `content-moderation`, `openai-agent`, `openai-agents-sdk`, `pdf-extraction`, `ai-chat-turns`)
 - A [Render](https://render.com) account (for deployment)
 
 ## Deploying to Render
