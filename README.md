@@ -15,6 +15,7 @@ Example projects demonstrating [Render Workflows](https://render.com/docs/workfl
 | [sandbox-fanout](./sandbox-fanout) | Run untrusted jobs in parallel, one Render Sandbox per job |
 | [web-service-api](./web-service-api) | The smallest correct web service in front of a workflow: start a task, return 202, read its status and result |
 | [monte-carlo](./monte-carlo) | Price an option with tens of millions of simulated paths, fanned out across 8 CPU / 32 GB task runs |
+| [webhook-processing](./webhook-processing) | GitHub webhook receiver that verifies signatures, acks fast, and processes each delivery exactly once in a retrying task |
 
 ## Getting started
 
