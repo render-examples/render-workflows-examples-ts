@@ -145,7 +145,7 @@ render workflows tasks runs start processDelivery --local --input='["<delivery_i
 
 ## Deploy to Render
 
-The [Blueprint](render.yaml) creates the receiver web service, the workflow, and a Postgres database, and connects both services to the database. The receiver runs on a Starter instance, because a free instance starts too slowly for GitHub (see [Limits and gotchas](#limits-and-gotchas)). The Blueprint puts all three in a `webhook-processing-ts` project, in its `production` environment.
+The [Blueprint](render.yaml) creates the receiver web service, the workflow, and a Postgres database, and connects both services to the database. The receiver runs on a Starter instance, because a free instance starts too slowly for GitHub (see [Limits and gotchas](#limits-and-gotchas)). The Blueprint puts all three in a `webhook-processing-ts` project, in its `development` environment.
 
 Fork this repository. You can deploy the Blueprint from the CLI or Dashboard.
 
