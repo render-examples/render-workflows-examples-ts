@@ -2,6 +2,8 @@
 
 Receive GitHub webhooks reliably: an Express service verifies each delivery's signature, stores it, answers in milliseconds, and hands it to a workflow task that retries and applies each delivery exactly once, even when GitHub sends it again.
 
+For a Postgres-free version that returns an issue summary, see [Processing one delivery with a durable flow](#processing-one-delivery-with-a-durable-flow).
+
 ## What it shows
 
 - Verifying GitHub's `X-Hub-Signature-256` header against the raw body, with a constant-time comparison
@@ -218,3 +220,28 @@ res.status(202).json({ delivery_id: deliveryId, run_id: run.taskRunId });
 - [Workflows SDK for TypeScript](https://render.com/docs/workflows-sdk-typescript)
 - [Validating GitHub webhook deliveries](https://docs.github.com/en/webhooks/using-webhooks/validating-webhook-deliveries)
 - [Redelivering GitHub webhooks](https://docs.github.com/en/webhooks/testing-and-troubleshooting-webhooks/redelivering-webhooks)
+
+## Processing one delivery with a durable flow
+
+Use this version when each GitHub issue delivery stands on its own. The receiver verifies the signature and passes the repository, issue number, and action to a flow. The flow records the processing time in a checkpointed step and returns the issue summary.
+
+From `webhook-processing`, install the dependencies with `npm ci && npm run build`. To check replay locally, run:
+
+```sh
+node --test tests/issue-flow.test.mjs
+```
+
+The test stops a worker after saving its processing-time checkpoint to a fixture file. A fresh SDK context reads that checkpoint and finishes the summary with the original timestamp. Render's local task server supports tasks only.
+
+To receive signed fixtures against a hosted flow:
+
+1. Use `webhook-processing` as the workflow service's root and `npm ci && npm run build` as its build command. Set its start command to `node dist/issueFlow.js`.
+2. Run the receiver with `node dist/flowReceiver.js`. Set `WORKFLOW_SLUG` to that workflow's slug and supply `RENDER_API_KEY` and `GITHUB_WEBHOOK_SECRET`. Set `PORT=8000` for a local receiver. Both services can run without `DATABASE_URL`.
+3. With the receiver running locally and the same webhook secret in your sender's environment, send the fixture twice:
+
+```sh
+node dist/sendDelivery.js deliveries/issue-opened.json --delivery-id issue-42-flow
+node dist/sendDelivery.js deliveries/issue-opened.json --delivery-id issue-42-flow
+```
+
+Both requests should return `202` with the same `run_id` within 24 hours. Inspect it with `render workflows flows runs show <run-id> -o json`. Look for `summary` equal to `acme/storefront#42 opened` and a UTC `processed_at` timestamp. If the receiver returns `503`, resend with the same delivery ID after restoring access to the workflow. This receiver keeps no pending-delivery table.
