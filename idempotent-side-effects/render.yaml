@@ -1,0 +1,21 @@
+services:
+  - type: workflow
+    name: idempotent-side-effects-ts
+    runtime: node
+    region: oregon
+    rootDir: idempotent-side-effects
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: node dist/main.js
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: idempotent-side-effects-ts-db
+          property: connectionString
+      - key: OPENAI_API_KEY
+        sync: false
+
+databases:
+  - name: idempotent-side-effects-ts-db
+    plan: free
+    region: oregon
+    ipAllowList: []
