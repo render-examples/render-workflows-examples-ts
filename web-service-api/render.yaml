@@ -1,26 +1,30 @@
-services:
-  - type: workflow
-    name: web-service-api-ts
-    runtime: node
-    region: oregon
-    rootDir: web-service-api
-    buildCommand: npm ci --include=dev && npm run build
-    startCommand: node dist/workflow.js
+projects:
+  - name: web-service-api-ts
+    environments:
+      - name: development
+        services:
+          - type: workflow
+            name: web-service-api-ts
+            runtime: node
+            region: oregon
+            rootDir: web-service-api
+            buildCommand: npm ci --include=dev && npm run build
+            startCommand: node dist/workflow.js
 
-  - type: web
-    name: web-service-api-ts-api
-    runtime: node
-    plan: free
-    region: oregon
-    rootDir: web-service-api
-    buildCommand: npm ci --include=dev && npm run build
-    startCommand: node dist/api.js
-    healthCheckPath: /healthz
-    envVars:
-      - key: WORKFLOW_SLUG
-        fromService:
-          type: workflow
-          name: web-service-api-ts
-          property: slug
-      - key: RENDER_API_KEY
-        sync: false
+          - type: web
+            name: web-service-api-ts-api
+            runtime: node
+            plan: free
+            region: oregon
+            rootDir: web-service-api
+            buildCommand: npm ci --include=dev && npm run build
+            startCommand: node dist/api.js
+            healthCheckPath: /healthz
+            envVars:
+              - key: WORKFLOW_SLUG
+                fromService:
+                  type: workflow
+                  name: web-service-api-ts
+                  property: slug
+              - key: RENDER_API_KEY
+                sync: false
