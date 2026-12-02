@@ -32,8 +32,8 @@ A workflow service that:
 
 ## Prerequisites
 
-- A [Render API key](https://render.com/docs/api)
-- Both services deployed on Render
+- Node.js and npm
+- The [Render CLI](https://render.com/docs/cli) for local development
 
 ## Setup
 
@@ -43,15 +43,16 @@ A workflow service that:
 cd workflow-service
 npm install
 npm run build
-npm start
+render workflows dev --port 8212 -- node dist/main.js
 ```
 
 ### API Service
 
+In a second terminal, start from `file-analyzer`.
+
 ```bash
 cd api-service
 cp .env.example .env
-# Edit .env: set RENDER_API_KEY and WORKFLOW_SERVICE_SLUG
 npm install
 npm run build
 npm start
