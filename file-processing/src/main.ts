@@ -366,8 +366,9 @@ task(
     for (const result of successfulResults) {
       const analysis = result.analysis ?? {};
       if (result.file_type === "csv") totalCsvRows += analysis.total_records ?? 0;
-      else if (result.file_type === "text") totalTextWords += analysis.total_words ?? 0;
-      else if (result.file_type === "json") totalJsonKeys += analysis.total_keys ?? 0;
+      else if (result.file_type === "txt" || result.file_type === "text") {
+        totalTextWords += analysis.total_words ?? 0;
+      } else if (result.file_type === "json") totalJsonKeys += analysis.total_keys ?? 0;
     }
 
     const report = {
