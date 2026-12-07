@@ -9,7 +9,7 @@ Example projects demonstrating [Render Workflows](https://render.com/docs/workfl
 | [hello-world](./hello-world) | Simplest workflow — learn tasks, subtasks, and orchestration |
 | [etl-job](./etl-job) | Extract, transform, load pipeline with retry handling |
 | [data-pipeline](./data-pipeline) | Multi-source data pipeline with enrichment and segmentation |
-| [file-processing](./file-processing) | File ingestion with validation, parsing, and transformation |
+| [file-processing](./file-processing) | Import CSV FAQs, JSON articles, and text guides in parallel |
 | [openai-agent](./openai-agent) | Customer support agent whose loop runs as workflow tasks (OpenAI Responses API) |
 | [file-analyzer](./file-analyzer) | Two-service architecture: API gateway + workflow service for CSV analysis |
 | [sandbox-fanout](./sandbox-fanout) | Run untrusted jobs in parallel, one Render Sandbox per job |

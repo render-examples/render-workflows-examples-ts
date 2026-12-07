@@ -1,3 +1,4 @@
+import "./help-center.js";
 import "dotenv/config";
 import { task, type TaskContext } from "@renderinc/sdk/workflows";
 import { readFileSync, existsSync } from "node:fs";
