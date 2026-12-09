@@ -1,31 +1,33 @@
-# OpenAI Agent Loop as Workflow Tasks
+# OpenAI Agent Loop as a Durable Flow
 
-A customer support agent built on the OpenAI Responses API with the plain `openai` package. The agent loop is written by hand: each conversation turn is a task, and every model call and tool call runs as its own subtask, so each step is retried and shows up in the Dashboard on its own.
+A customer support agent built on the OpenAI Responses API with the plain `openai` package and Render Workflows **Flows** + **Steps** (`flow()` + `ctx.step`). Every model call and tool call runs as its own checkpointed step, so retries and crash replays never re-run earlier rounds or repeat side effects.
+
+> **Flow vs. Task agent pattern:** Use a **Flow** (`openai-agent`) when you control the agent loop and want every LLM call and tool call checkpointed and replayable. Use a **Task** ([`openai-agents-sdk`](../openai-agents-sdk/), [`claude-agent-sdk`](../claude-agent-sdk/), [`vercel-ai-sdk`](../vercel-ai-sdk/)) when an external agent framework owns the loop and you want to fan out one isolated task run per ticket.
 
 ## What you'll learn
 
-- Calling the OpenAI Responses API with function tools from a workflow task
-- Running tools as subtasks with `ctx.run`, three levels deep
-- Looping model, then tools, then model, until the model answers, with a round limit
-- Returning permanent API errors as results so Render doesn't retry them
-- Configuring the model and API key with environment variables
+- Running a multi-round OpenAI Responses API tool loop inside a durable `flow()`
+- Checkpointing every model call (`llmRound_R`) and tool call (`tool_R_I_<name>`) with `ctx.step`
+- Explicit per-step retry policies for OpenAI / read-only lookups, while keeping `processRefund` at 0 retries with a business idempotency key (`refund:<orderId>`)
+- Catching `StepError` so exhausted tool calls feed back to the model cleanly
+- Returning permanent API errors as results so retries aren't wasted
 
-## Workflow structure
+## Flow structure
 
 ```
-multiTurnConversation (root)
-  └── agentTurn                 (one per user message)
-        ├── callLlmWithTools    (Responses API call)
-        └── executeTool         (one per requested tool call)
-              ├── getOrderStatus
-              ├── processRefund
-              └── searchKnowledgeBase
+multiTurnConversation (flow)
+  └── for each user message:
+        ├── ctx.step("turn_N_llmRound_R", callLlmWithTools, { retry: API_RETRY })
+        └── for each requested tool call:
+              ├── ctx.step("turn_N_tool_R_I_get_order_status", ..., { retry: TOOL_RETRY })
+              ├── ctx.step("turn_N_tool_R_I_search_knowledge_base", ..., { retry: TOOL_RETRY })
+              └── ctx.step("turn_N_tool_R_I_process_refund", ..., idempotencyKey="refund:<orderId>")
 ```
 
 ## Prerequisites
 
 - Node.js 22+ (required by `openai` 7)
-- The [Render CLI](https://render.com/docs/cli)
+- The [Render CLI](https://render.com/docs/cli) (v2.37.0+ for local durable flows)
 - An [OpenAI API key](https://platform.openai.com/api-keys)
 
 ## Setup
@@ -38,16 +40,18 @@ cp .env.example .env
 
 ## Run locally
 
-Build, then start the local task server. It loads `.env` when it starts:
+Build, then start the local workflow server. It loads `.env` when it starts:
 
 ```bash
 npm run build
 render workflows dev -- npm start
 ```
 
-In another terminal, start a conversation:
+In another terminal, list flows and start a conversation:
 
 ```bash
+render workflows flows list --local
+
 render workflows tasks runs start multiTurnConversation --local \
   --input='["What is the status of order ORD-001?", "ORD-002 is taking too long, please refund it."]'
 ```
@@ -56,7 +60,7 @@ render workflows tasks runs start multiTurnConversation --local \
 
 Create a new **Workflow** service on Render:
 
-- **Build command:** `npm install && npm run build`
+- **Build command:** `npm install --include=dev && npm run build`
 - **Start command:** `npm start`
 - **Environment variables:**
   - `OPENAI_API_KEY`: your OpenAI API key

@@ -11,7 +11,7 @@ Run a tool-calling agent built with the [Vercel AI SDK](https://ai-sdk.dev/docs/
 - Returning errors a retry can't fix (step limit hit, unknown model, missing API key) as results instead of raising
 - Triggering the tasks from another service with the Render SDK client
 
-The AI SDK runs the tool loop (model calls and tool calls) inside a single task run. For an agent loop where every model call and tool call is its own task, see [openai-agent](../openai-agent/).
+The AI SDK runs the tool loop (model calls and tool calls) inside a single task run. For an agent loop where every model call and tool call is its own checkpointed step inside a durable flow, see [openai-agent](../openai-agent/).
 
 ### How this differs from `openai-agents-sdk`
 

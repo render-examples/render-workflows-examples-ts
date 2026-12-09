@@ -8,18 +8,18 @@ Example projects demonstrating [Render Workflows](https://render.com/docs/workfl
 |---------|-------------|
 | [hello-world](./hello-world) | Simplest workflow — learn Flows (`sumSquares` chaining tasks via `ctx.invoke`), Tasks, and custom retries |
 | [research-agent](./research-agent) | Zero-key durable research agent Flow chaining `ctx.step`, `ctx.sleep`, `ctx.invoke`, and catchable `StepError` fallback |
-| [etl-job](./etl-job) | Extract, transform, load pipeline with retry handling |
-| [data-pipeline](./data-pipeline) | Multi-source data pipeline with enrichment and segmentation |
+| [etl-job](./etl-job) | Durable 3-stage CSV ETL Flow (`extractCsv` → `transformRecords` → `loadStatistics`) with per-step retries and `StepError` handling |
+| [data-pipeline](./data-pipeline) | Hybrid Flow + `ctx.invoke` multi-source analytics pipeline with parallel Task extraction and checkpointed transform/aggregate steps |
 | [file-processing](./file-processing) | Import CSV FAQs, JSON articles, and text guides in parallel |
-| [openai-agent](./openai-agent) | Customer support agent whose loop runs as workflow tasks (OpenAI Responses API) |
+| [openai-agent](./openai-agent) | Durable customer support agent Flow checkpointing every OpenAI Responses API round and tool call via `ctx.step` |
 | [file-analyzer](./file-analyzer) | Two-service architecture: API gateway + workflow service for CSV analysis |
 | [sandbox-fanout](./sandbox-fanout) | Run untrusted jobs in parallel, one Render Sandbox per job |
 | [web-service-api](./web-service-api) | The smallest correct web service in front of a workflow: start a task, return 202, read its status and result |
 | [monte-carlo](./monte-carlo) | Price an option with tens of millions of simulated paths, fanned out across 8 CPU / 32 GB task runs |
 | [webhook-processing](./webhook-processing) | GitHub webhook receiver that verifies signatures, acks fast, and processes each delivery exactly once in a retrying task |
-| [voice-pipeline](./voice-pipeline) | Answer a recorded voice message with speech-to-text, an LLM reply and text-to-speech, each as its own task |
+| [voice-pipeline](./voice-pipeline) | Durable 3-stage voice Flow (`transcribe` → `reply` → `synthesize`) with checkpointed `ctx.step` retries and `runFlow` client |
 | [vercel-ai-sdk](./vercel-ai-sdk) | Support-ticket triage agent whose tool loop runs with the Vercel AI SDK, run as a task |
-| [idempotent-side-effects](./idempotent-side-effects) | Retry an LLM call without repeating a refund credit, with idempotency keys and Postgres |
+| [idempotent-side-effects](./idempotent-side-effects) | Durable refund Flow (`draftRefund` + `issueCredit`) guarding at-least-once retries/replays with Postgres idempotency keys |
 | [llm-evals](./llm-evals) | Compare OpenAI and Anthropic models with an LLM judge and a scorecard per model |
 | [content-moderation](./content-moderation) | Moderate user posts (text and images) with the OpenAI moderation endpoint: approve, flag for review, or reject |
 | [openai-agents-sdk](./openai-agents-sdk) | Support-ticket triage agent built with the OpenAI Agents SDK, run as a task |
