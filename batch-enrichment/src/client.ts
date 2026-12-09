@@ -1,17 +1,17 @@
 /**
- * Start a CSV enrichment from another service or script, and check on it later.
+ * Start a CSV enrichment flow from another service or script, and check on it later.
  *
  * Requires RENDER_API_KEY. Set WORKFLOW_SLUG to your workflow service's slug
  * (it defaults to batch-enrichment). Pass a CSV URL as the first argument, or
  * leave it out to enrich the bundled companies.csv.
  *
- * A batch can take up to 24 hours, so this starts the run, saves its ID, and
- * checks its status instead of holding a connection open.
+ * A batch can take up to 24 hours, so this starts the flow run, saves its ID,
+ * and polls its status instead of holding a connection open.
  */
 import { setTimeout as sleep } from "node:timers/promises";
 import { Render } from "@renderinc/sdk";
 
-// The shape enrichCsv returns. Task results come back untyped, so declare it here.
+// The shape enrichCsv returns. Flow results come back untyped, so declare it here.
 type EnrichResult = {
   batch_id: string;
   total: number;
@@ -21,9 +21,9 @@ type EnrichResult = {
   error?: string;
 };
 
-// A run is finished once it reaches one of these. While enrichCsv waits on a
-// chained run, its status is "paused", so don't treat that as finished.
-const FINISHED = new Set(["completed", "failed", "canceled"]);
+// A flow run is finished once it reaches one of these. While enrichCsv waits
+// in ctx.sleep between status checks, its status is "sleeping" or "suspended".
+const FINISHED = new Set(["succeeded", "failed", "canceled"]);
 
 const SLUG = process.env.WORKFLOW_SLUG ?? "batch-enrichment";
 const csvUrl = process.argv[2];
@@ -31,25 +31,25 @@ const csvUrl = process.argv[2];
 // Render() reads RENDER_API_KEY from the environment.
 const render = new Render();
 
-// Task input is an array of the task's arguments. Starting the same CSV twice
+// Flow input is an array of the flow's arguments. Starting the same CSV twice
 // doesn't pay for two batches: submitBatch reuses the batch it already made.
-const started = await render.workflows.startTask(`${SLUG}/enrichCsv`, csvUrl ? [csvUrl] : []);
-console.log(`Started run ${started.taskRunId}. Store this ID; you can check it from anywhere.`);
+const started = await render.workflows.startFlow(`${SLUG}/enrichCsv`, csvUrl ? [csvUrl] : []);
+console.log(`Started flow run ${started.id}. Store this ID; you can check it from anywhere.`);
 
 // Check every 30 seconds. In a real app, store the ID and check from a cron
 // job or a status page instead of looping.
-let details = await render.workflows.getTaskRun(started.taskRunId);
+let details = await render.workflows.getFlowRun(started.id);
 while (!FINISHED.has(details.status)) {
   console.log(`  ${details.status}...`);
   await sleep(30_000);
-  details = await render.workflows.getTaskRun(started.taskRunId);
+  details = await render.workflows.getFlowRun(started.id);
 }
 
-if (details.status !== "completed") {
-  throw new Error(`Run ${details.id} ended as ${details.status}: ${details.error}`);
+if (details.status !== "succeeded") {
+  throw new Error(`Flow run ${details.id} ended as ${details.status}: ${details.error}`);
 }
 
-// results is an array holding the task's return value.
+// results is an array holding the flow's return value.
 const result = details.results[0] as EnrichResult;
 if (result.error) throw new Error(`Enrichment failed: ${JSON.stringify(result)}`);
 

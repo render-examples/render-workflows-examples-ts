@@ -3,17 +3,18 @@
  *
  * Enriches every row of a CSV of companies (industry, size bucket, one-line
  * summary) through the OpenAI Batch API, which costs half as much as normal API
- * calls but can take up to 24 hours. One task submits the batch, one waits for
- * it on the flex plan, and one parses, validates and joins the results back to
- * the rows, reporting the rows that failed.
+ * calls but can take up to 24 hours.
  *
- * The waiting task sleeps between status checks inside a single long attempt.
- * See the README for why this beats "retry until done" on Render.
+ * Built as a durable Flow (`enrichCsv`):
+ *   1. `submitBatch` (`ctx.step`) uploads the JSONL and creates (or reuses) the batch.
+ *   2. A loop checks `checkBatch_<n>` (`ctx.step`) and calls `ctx.sleep(...)`
+ *      between checks, suspending the flow and releasing compute completely.
+ *   3. `collectResults` (`ctx.step`) downloads, validates, and joins results back
+ *      to the CSV rows, reporting any rows that failed.
  */
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { setTimeout as sleep } from "node:timers/promises";
-import { task, type TaskContext } from "@renderinc/sdk/workflows";
+import { flow, StepError, type DurationString, type FlowContext, type Retry } from "@renderinc/sdk/workflows";
 import { parse } from "csv-parse/sync";
 import OpenAI, { toFile } from "openai";
 import { z } from "zod";
@@ -22,15 +23,28 @@ import { z } from "zod";
 // not a code change.
 const MODEL = process.env.OPENAI_MODEL ?? "gpt-6.2-sol";
 
-// How long waitForBatch sleeps between status checks. Small batches often
-// finish in a few minutes; large ones can take hours.
-const POLL_SECONDS = Number(process.env.BATCH_POLL_SECONDS ?? "60");
+// How long the flow durably sleeps between status checks (5s–30d).
+// Supports BATCH_POLL_INTERVAL (e.g. "60s", "5m") or legacy BATCH_POLL_SECONDS.
+const POLL_INTERVAL: DurationString =
+  (process.env.BATCH_POLL_INTERVAL as DurationString | undefined) ??
+  `${BigInt(Math.max(5, Math.round(Number(process.env.BATCH_POLL_SECONDS ?? "60"))))}s`;
+
+// Upper bound on status checks (well under Render's 10,000-step flow limit).
+// At the default 60s interval, 2,000 checks cover over 33 hours.
+const MAX_POLLS = 2000;
+
+// Consecutive failed poll steps (after each step's own retries) before giving up.
+const MAX_CONSECUTIVE_POLL_ERRORS = 5;
+
+// Retry policy for inline steps that call OpenAI or fetch the CSV.
+// Inline steps default to 0 retries, so configure retries explicitly.
+const API_RETRY: Retry = { maxRetries: 2, waitDurationMs: 2000, backoffScaling: 2 };
 
 // The CSV that ships with this example. Pass a csvUrl to enrich your own.
 const BUNDLED_CSV = new URL("../companies.csv", import.meta.url);
 
 // OpenAI errors that mean the request itself is wrong: bad key, unknown model,
-// invalid input. A retry can't fix them, so tasks return them as results.
+// invalid input. A retry can't fix them, so steps return them as results.
 const PERMANENT_ERROR_STATUSES = new Set([400, 401, 403, 404, 422]);
 
 // Batch statuses after which nothing changes.
@@ -89,7 +103,7 @@ type Failure = { id: string | null; error: string };
 /**
  * Read the CSV from a URL, or the bundled companies.csv if none is given.
  *
- * Tasks take the URL rather than the rows, so task arguments stay small no
+ * Steps take the URL rather than the rows, so step arguments stay small no
  * matter how big the CSV is (a run's arguments are capped at 4 MB).
  */
 async function loadRows(csvUrl?: string | null): Promise<Row[]> {
@@ -178,7 +192,7 @@ function outputText(body: ResponseBody): string | null {
 
 function openaiClient(): OpenAI | null {
   if (!process.env.OPENAI_API_KEY) return null;
-  // Render retries these tasks, so turn off the OpenAI client's own retries to
+  // Render retries these steps, so turn off the OpenAI client's own retries to
   // keep one retry policy in charge.
   return new OpenAI({ maxRetries: 0 });
 }
@@ -196,112 +210,85 @@ function batchSummary(batch: OpenAI.Batches.Batch) {
   };
 }
 
-// ---- Tasks ----
+// ---- Inline Step Functions ----
 
-type Submitted = { batch_id: string; rows: number; reused: boolean } | { error: string; invalid?: Failure[] };
+type Submitted =
+  | { batch_id: string; rows: number; reused: boolean; started_at: number }
+  | { error: string; invalid?: Failure[] };
 
-// submitBatch uploads the input file and creates the batch. It retries on
-// network errors and 5xx. Retrying is safe because it reuses a batch that has
-// the same job key instead of creating a second one.
-const submitBatch = task(
-  {
-    name: "submitBatch",
-    retry: { maxRetries: 2, waitDurationMs: 2000, backoffScaling: 2 },
-    timeoutSeconds: 600,
-  },
-  async function submitBatch(_ctx: TaskContext, csvUrl?: string | null): Promise<Submitted> {
-    const client = openaiClient();
-    if (!client) return { error: "OPENAI_API_KEY is not set" };
+/**
+ * Upload the input file and create the batch (or reuse an existing one with
+ * the same job key so retries and reruns never pay twice).
+ */
+async function submitBatch(csvUrl: string | null): Promise<Submitted> {
+  const client = openaiClient();
+  if (!client) return { error: "OPENAI_API_KEY is not set" };
 
-    let rows: Row[];
-    let invalid: Failure[];
-    try {
-      ({ valid: rows, invalid } = splitRows(await loadRows(csvUrl)));
-    } catch (error) {
-      if (error instanceof CsvError) return { error: `Could not read the CSV: ${error.message}` };
-      throw error;
-    }
-    if (rows.length === 0) return { error: "No valid rows to enrich", invalid };
+  let rows: Row[];
+  let invalid: Failure[];
+  try {
+    ({ valid: rows, invalid } = splitRows(await loadRows(csvUrl)));
+  } catch (error) {
+    if (error instanceof CsvError) return { error: `Could not read the CSV: ${error.message}` };
+    throw error;
+  }
+  if (rows.length === 0) return { error: "No valid rows to enrich", invalid };
 
-    const key = jobKey(rows);
-    try {
-      // Reuse a batch for these exact rows if one is running or finished.
-      // Batches are listed newest first; only look back two days.
-      const cutoff = Date.now() / 1000 - 2 * 24 * 3600;
-      for await (const batch of client.batches.list({ limit: 100 })) {
-        if (batch.created_at < cutoff) break;
-        if (
-          batch.metadata?.job_key === key &&
-          !["failed", "expired", "cancelled", "cancelling"].includes(batch.status)
-        ) {
-          console.log(`[SUBMIT] Reusing batch ${batch.id} (${batch.status})`);
-          return { batch_id: batch.id, rows: rows.length, reused: true };
-        }
+  const key = jobKey(rows);
+  const startedAt = Date.now();
+  try {
+    // Reuse a batch for these exact rows if one is running or finished.
+    // Batches are listed newest first; only look back two days.
+    const cutoff = startedAt / 1000 - 2 * 24 * 3600;
+    for await (const batch of client.batches.list({ limit: 100 })) {
+      if (batch.created_at < cutoff) break;
+      if (
+        batch.metadata?.job_key === key &&
+        !["failed", "expired", "cancelled", "cancelling"].includes(batch.status)
+      ) {
+        console.log(`[SUBMIT] Reusing batch ${batch.id} (${batch.status})`);
+        return { batch_id: batch.id, rows: rows.length, reused: true, started_at: startedAt };
       }
-
-      const jsonl = rows.map(requestLine).join("\n");
-      const inputFile = await client.files.create({
-        file: await toFile(Buffer.from(jsonl), "enrichment.jsonl"),
-        purpose: "batch",
-      });
-      const batch = await client.batches.create({
-        input_file_id: inputFile.id,
-        endpoint: "/v1/responses",
-        completion_window: "24h",
-        metadata: { job_key: key, source: "render-workflows-batch-enrichment" },
-      });
-      console.log(`[SUBMIT] Created batch ${batch.id} with ${rows.length} requests`);
-      return { batch_id: batch.id, rows: rows.length, reused: false };
-    } catch (error) {
-      if (isPermanent(error)) return { error: `OpenAI error ${error.status}: ${error.message}` };
-      throw error;
     }
-  },
-);
 
-type Finished =
-  | (ReturnType<typeof batchSummary> & { waited_seconds: number })
-  | { batch_id: string; error: string };
+    const jsonl = rows.map(requestLine).join("\n");
+    const inputFile = await client.files.create({
+      file: await toFile(Buffer.from(jsonl), "enrichment.jsonl"),
+      purpose: "batch",
+    });
+    const batch = await client.batches.create({
+      input_file_id: inputFile.id,
+      endpoint: "/v1/responses",
+      completion_window: "24h",
+      metadata: { job_key: key, source: "render-workflows-batch-enrichment" },
+    });
+    console.log(`[SUBMIT] Created batch ${batch.id} with ${rows.length} requests`);
+    return { batch_id: batch.id, rows: rows.length, reused: false, started_at: startedAt };
+  } catch (error) {
+    if (isPermanent(error)) return { error: `OpenAI error ${error.status}: ${error.message}` };
+    throw error;
+  }
+}
 
-// waitForBatch is the long wait. It runs on flex, which bills for the CPU and
-// memory a run actually uses, and sleeps between checks inside one attempt.
-// The 24-hour timeout matches the Batch API's 24-hour completion window.
-// Errors while checking are logged and retried on the next check, so one
-// network blip doesn't end a wait that has already run for hours.
-const waitForBatch = task(
-  {
-    name: "waitForBatch",
-    plan: "flex",
-    retry: { maxRetries: 1, waitDurationMs: 5000, backoffScaling: 2 },
-    timeoutSeconds: 24 * 3600,
-  },
-  async function waitForBatch(_ctx: TaskContext, batchId: string): Promise<Finished> {
-    const client = openaiClient();
-    if (!client) return { batch_id: batchId, error: "OPENAI_API_KEY is not set" };
+type BatchStatusResult = ReturnType<typeof batchSummary> & { checked_at: number };
+type BatchCheck = BatchStatusResult | { batch_id: string; error: string };
 
-    const started = Date.now();
-    let lastStatus: string | null = null;
-    while (true) {
-      try {
-        const batch = await client.batches.retrieve(batchId);
-        if (batch.status !== lastStatus) {
-          console.log(`[WAIT] ${batchId}: ${batch.status}`, batch.request_counts);
-          lastStatus = batch.status;
-        }
-        if (TERMINAL_STATUSES.has(batch.status)) {
-          return { ...batchSummary(batch), waited_seconds: Math.round((Date.now() - started) / 1000) };
-        }
-      } catch (error) {
-        if (isPermanent(error)) {
-          return { batch_id: batchId, error: `OpenAI error ${error.status}: ${error.message}` };
-        }
-        if (!(error instanceof OpenAI.APIError)) throw error;
-        console.warn(`[WAIT] ${batchId}: ${error.message}, checking again later`);
-      }
-      await sleep(POLL_SECONDS * 1000);
+/** Check the batch's current status once. Transient errors throw so ctx.step retries. */
+async function checkBatchStatus(batchId: string): Promise<BatchCheck> {
+  const client = openaiClient();
+  if (!client) return { batch_id: batchId, error: "OPENAI_API_KEY is not set" };
+
+  try {
+    const batch = await client.batches.retrieve(batchId);
+    console.log(`[CHECK] ${batchId}: ${batch.status}`, batch.request_counts);
+    return { ...batchSummary(batch), checked_at: Date.now() };
+  } catch (error) {
+    if (isPermanent(error)) {
+      return { batch_id: batchId, error: `OpenAI error ${error.status}: ${error.message}` };
     }
-  },
-);
+    throw error;
+  }
+}
 
 type Collected =
   | {
@@ -320,120 +307,150 @@ type ResultLine = {
   error: { code?: string; message?: string } | null;
 };
 
-// collectResults downloads the output and error files, validates every answer,
-// and joins it back to its row by custom_id (output order isn't guaranteed to
-// match input order). It only reads, so a retry is safe.
-const collectResults = task(
-  {
-    name: "collectResults",
-    retry: { maxRetries: 2, waitDurationMs: 2000, backoffScaling: 2 },
-    timeoutSeconds: 900,
-  },
-  async function collectResults(_ctx: TaskContext, batchId: string, csvUrl?: string | null): Promise<Collected> {
-    const client = openaiClient();
-    if (!client) return { batch_id: batchId, error: "OPENAI_API_KEY is not set" };
+/**
+ * Download output and error files, validate every answer, and join back to
+ * rows by custom_id (output order isn't guaranteed to match input order).
+ */
+async function collectResults(batchId: string, csvUrl: string | null): Promise<Collected> {
+  const client = openaiClient();
+  if (!client) return { batch_id: batchId, error: "OPENAI_API_KEY is not set" };
 
-    let rows: Row[];
-    let invalid: Failure[];
-    let batch: OpenAI.Batches.Batch;
-    let output = "";
-    let errors = "";
+  let rows: Row[];
+  let invalid: Failure[];
+  let batch: OpenAI.Batches.Batch;
+  let output = "";
+  let errors = "";
+  try {
+    ({ valid: rows, invalid } = splitRows(await loadRows(csvUrl)));
+    batch = await client.batches.retrieve(batchId);
+    if (batch.output_file_id) output = await (await client.files.content(batch.output_file_id)).text();
+    if (batch.error_file_id) errors = await (await client.files.content(batch.error_file_id)).text();
+  } catch (error) {
+    if (error instanceof CsvError) return { batch_id: batchId, error: `Could not read the CSV: ${error.message}` };
+    if (isPermanent(error)) return { batch_id: batchId, error: `OpenAI error ${error.status}: ${error.message}` };
+    throw error;
+  }
+
+  // One result line per request, from either file. Expired or cancelled
+  // batches still return the requests that finished.
+  const byId = new Map<string, ResultLine>();
+  for (const line of `${output}\n${errors}`.split("\n")) {
+    if (!line.trim()) continue;
+    const result = JSON.parse(line) as ResultLine;
+    byId.set(result.custom_id, result);
+  }
+
+  const enriched: (Row & z.infer<typeof Enrichment>)[] = [];
+  const failed: Failure[] = [...invalid];
+  for (const row of rows) {
+    const result = byId.get(row.id);
+    if (!result) {
+      failed.push({ id: row.id, error: `No result (batch ${batch.status})` });
+      continue;
+    }
+    if (result.error) {
+      failed.push({ id: row.id, error: result.error.message ?? JSON.stringify(result.error) });
+      continue;
+    }
+    const body = result.response?.body ?? {};
+    if (result.response?.status_code !== 200) {
+      failed.push({
+        id: row.id,
+        error: `HTTP ${result.response?.status_code}: ${body.error?.message ?? "request failed"}`,
+      });
+      continue;
+    }
+    const text = outputText(body);
+    if (text === null) {
+      failed.push({ id: row.id, error: `No answer (response ${body.status})` });
+      continue;
+    }
+    let parsed;
     try {
-      ({ valid: rows, invalid } = splitRows(await loadRows(csvUrl)));
-      batch = await client.batches.retrieve(batchId);
-      if (batch.output_file_id) output = await (await client.files.content(batch.output_file_id)).text();
-      if (batch.error_file_id) errors = await (await client.files.content(batch.error_file_id)).text();
-    } catch (error) {
-      if (error instanceof CsvError) return { batch_id: batchId, error: `Could not read the CSV: ${error.message}` };
-      if (isPermanent(error)) return { batch_id: batchId, error: `OpenAI error ${error.status}: ${error.message}` };
-      throw error;
+      parsed = Enrichment.safeParse(JSON.parse(text));
+    } catch {
+      failed.push({ id: row.id, error: "Invalid answer: not JSON" });
+      continue;
     }
-
-    // One result line per request, from either file. Expired or cancelled
-    // batches still return the requests that finished.
-    const byId = new Map<string, ResultLine>();
-    for (const line of `${output}\n${errors}`.split("\n")) {
-      if (!line.trim()) continue;
-      const result = JSON.parse(line) as ResultLine;
-      byId.set(result.custom_id, result);
+    if (!parsed.success) {
+      failed.push({ id: row.id, error: `Invalid answer: ${parsed.error.issues[0]?.message}` });
+      continue;
     }
+    enriched.push({ id: row.id, company: row.company, website: row.website ?? "", ...parsed.data });
+  }
 
-    const enriched: (Row & z.infer<typeof Enrichment>)[] = [];
-    const failed: Failure[] = [...invalid];
-    for (const row of rows) {
-      const result = byId.get(row.id);
-      if (!result) {
-        failed.push({ id: row.id, error: `No result (batch ${batch.status})` });
-        continue;
-      }
-      if (result.error) {
-        failed.push({ id: row.id, error: result.error.message ?? JSON.stringify(result.error) });
-        continue;
-      }
-      const body = result.response?.body ?? {};
-      if (result.response?.status_code !== 200) {
-        failed.push({
-          id: row.id,
-          error: `HTTP ${result.response?.status_code}: ${body.error?.message ?? "request failed"}`,
-        });
-        continue;
-      }
-      const text = outputText(body);
-      if (text === null) {
-        failed.push({ id: row.id, error: `No answer (response ${body.status})` });
-        continue;
-      }
-      let parsed;
-      try {
-        parsed = Enrichment.safeParse(JSON.parse(text));
-      } catch {
-        failed.push({ id: row.id, error: "Invalid answer: not JSON" });
-        continue;
-      }
-      if (!parsed.success) {
-        failed.push({ id: row.id, error: `Invalid answer: ${parsed.error.issues[0]?.message}` });
-        continue;
-      }
-      enriched.push({ id: row.id, company: row.company, website: row.website ?? "", ...parsed.data });
-    }
+  console.log(`[COLLECT] ${batchId}: ${enriched.length} enriched, ${failed.length} failed`);
+  return {
+    batch_id: batchId,
+    batch_status: batch.status,
+    total: rows.length + invalid.length,
+    enriched: enriched.length,
+    failed,
+    rows: enriched,
+  };
+}
 
-    console.log(`[COLLECT] ${batchId}: ${enriched.length} enriched, ${failed.length} failed`);
-    return {
-      batch_id: batchId,
-      batch_status: batch.status,
-      total: rows.length + invalid.length,
-      enriched: enriched.length,
-      failed,
-      rows: enriched,
-    };
-  },
-);
+// ---- Flow ----
 
-// enrichCsv chains the three steps. It doesn't retry: each step has its own
-// retry policy. If it fails or times out partway, run it again with the same
-// CSV: submitBatch finds the existing batch, so the rerun picks up where the
-// last one left off and nothing is paid for twice.
-task(
-  {
-    name: "enrichCsv",
-    plan: "flex",
-    retry: { maxRetries: 0, waitDurationMs: 1000, backoffScaling: 1.5 },
-    timeoutSeconds: 24 * 3600,
-  },
-  async function enrichCsv(ctx: TaskContext, csvUrl?: string | null) {
-    const submitted = await ctx.run(submitBatch, csvUrl ?? null);
+/**
+ * Submit an OpenAI batch, durably sleep between status checks with ctx.sleep,
+ * and collect/validate the enriched rows once the batch reaches a terminal state.
+ *
+ * Each ctx.sleep suspends the flow and releases compute completely, then replays
+ * from recorded history on wake without re-submitting the batch.
+ */
+export const enrichCsv = flow(
+  { name: "enrichCsv", timeoutSeconds: 1800 },
+  async function enrichCsv(ctx: FlowContext, csvUrl?: string | null) {
+    const submitted = await ctx.step("submitBatch", submitBatch, [csvUrl ?? null], { retry: API_RETRY });
     if ("error" in submitted) return submitted;
 
     const batchId = submitted.batch_id;
-    const finished = await ctx.run(waitForBatch, batchId);
-    if ("error" in finished) return finished;
+    let finished: BatchStatusResult | null = null;
+    let consecutiveErrors = 0;
+
+    for (let poll = 1; poll <= MAX_POLLS; poll++) {
+      let check: BatchCheck;
+      try {
+        check = await ctx.step(`checkBatch_${poll}`, checkBatchStatus, [batchId], { retry: API_RETRY });
+        consecutiveErrors = 0;
+      } catch (error) {
+        // Only handle exhausted step retries; rethrow DeterminismError and other fatal errors.
+        if (!(error instanceof StepError)) throw error;
+        consecutiveErrors++;
+        if (consecutiveErrors >= MAX_CONSECUTIVE_POLL_ERRORS) {
+          return {
+            batch_id: batchId,
+            error: `Batch status checks failed ${consecutiveErrors} times in a row: ${error.originalMessage}`,
+          };
+        }
+        await ctx.sleep(POLL_INTERVAL);
+        continue;
+      }
+
+      if ("error" in check) return check;
+      if (TERMINAL_STATUSES.has(check.status)) {
+        finished = check;
+        break;
+      }
+
+      await ctx.sleep(POLL_INTERVAL);
+    }
+
+    if (!finished) {
+      return { batch_id: batchId, error: `Batch did not finish after ${MAX_POLLS} status checks` };
+    }
     if (finished.status === "failed") {
       // The input file failed validation, so no request ran.
       return { batch_id: batchId, error: "Batch failed validation", details: finished.errors };
     }
 
-    const result = await ctx.run(collectResults, batchId, csvUrl ?? null);
+    const result = await ctx.step("collectResults", collectResults, [batchId, csvUrl ?? null], { retry: API_RETRY });
     if ("error" in result) return result;
-    return { ...result, waited_seconds: finished.waited_seconds, reused_batch: submitted.reused };
+    return {
+      ...result,
+      waited_seconds: Math.max(0, Math.round((finished.checked_at - submitted.started_at) / 1000)),
+      reused_batch: submitted.reused,
+    };
   },
 );
