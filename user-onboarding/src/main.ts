@@ -131,6 +131,16 @@ function notifyCsTeam(userId: string, email: string, workspaceId: string): CsAle
   };
 }
 
+function resolveDelays(
+  firstNudgeDelay: DurationString | null,
+  secondNudgeDelay: DurationString | null,
+): { first_nudge: DurationString; second_nudge: DurationString } {
+  return {
+    first_nudge: firstNudgeDelay ?? FIRST_NUDGE_DELAY,
+    second_nudge: secondNudgeDelay ?? SECOND_NUDGE_DELAY,
+  };
+}
+
 export const onboardUser = flow(
   { name: "onboardUser" },
   async function onboardUser(
@@ -138,14 +148,28 @@ export const onboardUser = flow(
     userId: string = "usr_1042",
     email: string = "alex@example.com",
     activatedBeforeNudge: boolean = false,
-    firstNudgeDelay: DurationString = FIRST_NUDGE_DELAY,
-    secondNudgeDelay: DurationString = SECOND_NUDGE_DELAY,
+    firstNudgeDelay?: DurationString,
+    secondNudgeDelay?: DurationString,
   ) {
     console.log(`[ONBOARD] Starting onboarding flow for ${userId} (${email})`);
 
     const emailsSent: EmailRecord[] = [];
 
     try {
+      let firstDelay: DurationString;
+      let secondDelay: DurationString;
+      if (!firstNudgeDelay || !secondNudgeDelay) {
+        const resolved = await ctx.step("resolveDelays", resolveDelays, [
+          firstNudgeDelay ?? null,
+          secondNudgeDelay ?? null,
+        ]);
+        firstDelay = resolved.first_nudge;
+        secondDelay = resolved.second_nudge;
+      } else {
+        firstDelay = firstNudgeDelay;
+        secondDelay = secondNudgeDelay;
+      }
+
       const workspace = await ctx.step("createWorkspace", createWorkspace, [userId, email], {
         retry: SETUP_RETRY,
       });
@@ -159,8 +183,8 @@ export const onboardUser = flow(
       emailsSent.push(welcome);
 
       // Durable timer: execution suspends with zero compute cost until the delay elapses.
-      console.log(`[ONBOARD] Sleeping ${firstNudgeDelay} before activation check`);
-      await ctx.sleep(firstNudgeDelay);
+      console.log(`[ONBOARD] Sleeping ${firstDelay} before activation check`);
+      await ctx.sleep(firstDelay);
 
       const activation = await ctx.step(
         "checkActivation",
@@ -178,7 +202,7 @@ export const onboardUser = flow(
           user_id: userId,
           workspace,
           emails_sent: emailsSent,
-          delays: { first_nudge: firstNudgeDelay },
+          delays: { first_nudge: firstDelay },
         };
       }
 
@@ -190,8 +214,8 @@ export const onboardUser = flow(
       );
       emailsSent.push(nudge);
 
-      console.log(`[ONBOARD] Sleeping ${secondNudgeDelay} before CS escalation`);
-      await ctx.sleep(secondNudgeDelay);
+      console.log(`[ONBOARD] Sleeping ${secondDelay} before CS escalation`);
+      await ctx.sleep(secondDelay);
 
       const csAlert = await ctx.step(
         "notifyCsTeam",
@@ -209,8 +233,8 @@ export const onboardUser = flow(
         emails_sent: emailsSent,
         cs_alert: csAlert,
         delays: {
-          first_nudge: firstNudgeDelay,
-          second_nudge: secondNudgeDelay,
+          first_nudge: firstDelay,
+          second_nudge: secondDelay,
         },
       };
     } catch (error) {

@@ -23,7 +23,7 @@ type VoiceResult = {
 };
 
 const SLUG = process.env.WORKFLOW_SLUG ?? "voice-pipeline";
-const MAX_AUDIO_BYTES = 2_500_000;
+const MAX_AUDIO_BYTES = 2_000_000;
 
 const audioPath = process.argv[2] ?? fileURLToPath(new URL("../sample-call.mp3", import.meta.url));
 const audio = readFileSync(audioPath);

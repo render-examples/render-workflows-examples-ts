@@ -110,7 +110,7 @@ Note that TypeScript's `render.workflows.runFlow()` resolves on any terminal sta
 
 ## Upgrading to a live LLM
 
-`synthesize` runs in `zero-key-demo` mode by default so you can verify checkpointing, durable sleep, task invocation, and error recovery without external credentials. When you're ready to connect a real model:
+`synthesize` returns a deterministic brief by default (`hasModelKey` just reports whether a key is set) so you can verify checkpointing, durable sleep, task invocation, and error recovery without external credentials. When you're ready to connect a real model:
 
 1. Set `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` in `.env` (locally) or in your Workflow service's environment variables on Render.
 2. Replace the deterministic return inside `synthesize` (and optionally `searchDocs` / `analyzeSources`) with your model SDK call. Because each call runs inside `ctx.step` or `ctx.invoke`, completed model calls are automatically checkpointed and won't re-run on replay.

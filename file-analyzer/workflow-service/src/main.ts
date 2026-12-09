@@ -42,6 +42,9 @@ const STEP_RETRY: Retry = {
   backoffScaling: 1.5,
 };
 
+// Keep checkpointed JSON well under Render's 4 MB step payload limit.
+const MAX_PARSED_BYTES = 3_500_000;
+
 function parseCsvData(fileContent: string): ParsedData {
   console.log("[PARSE] Starting CSV parsing");
 
@@ -62,14 +65,33 @@ function parseCsvData(fileContent: string): ParsedData {
       return row;
     });
 
-    console.log(`[PARSE] Successfully parsed ${rows.length} rows with ${headers.length} columns`);
-    return {
+    const result: ParsedData = {
       success: true,
       rows,
       columns: headers,
       row_count: rows.length,
       parsed_at: new Date().toISOString(),
     };
+
+    const serializedBytes = Buffer.byteLength(JSON.stringify(result), "utf8");
+    if (serializedBytes > MAX_PARSED_BYTES) {
+      console.warn(
+        `[PARSE] Parsed JSON payload (${serializedBytes} bytes) exceeds ${MAX_PARSED_BYTES}-byte limit`,
+      );
+      return {
+        success: false,
+        error:
+          `Parsed CSV payload (${serializedBytes.toLocaleString()} bytes) exceeds the ` +
+          `${MAX_PARSED_BYTES.toLocaleString()}-byte step limit. Upload larger files to object ` +
+          "storage and pass a reference or summarize columns instead of rows.",
+        rows: [],
+        columns: headers,
+        row_count: rows.length,
+      };
+    }
+
+    console.log(`[PARSE] Successfully parsed ${rows.length} rows with ${headers.length} columns`);
+    return result;
   } catch (error) {
     console.error(`[PARSE] Error parsing CSV: ${error}`);
     return { success: false, error: String(error), rows: [], columns: [], row_count: 0 };

@@ -155,6 +155,12 @@ function jobKey(rows: Row[]): string {
   return createHash("sha256").update(payload).digest("hex").slice(0, 32);
 }
 
+/** Hash of the CSV rows only, used to detect source CSV changes between submit and collect. */
+function rowsHash(rows: Row[]): string {
+  const payload = JSON.stringify(rows);
+  return createHash("sha256").update(payload).digest("hex").slice(0, 32);
+}
+
 /** One line of the batch input file: a Responses API request for one row. */
 function requestLine(row: Row): string {
   return JSON.stringify({
@@ -216,7 +222,7 @@ function batchSummary(batch: OpenAI.Batches.Batch) {
 // ---- Inline Step Functions ----
 
 type Submitted =
-  | { batch_id: string; rows: number; reused: boolean; started_at: number; job_key: string }
+  | { batch_id: string; rows: number; reused: boolean; started_at: number; rows_hash: string }
   | { error: string; invalid?: Failure[] };
 
 /**
@@ -255,7 +261,7 @@ async function submitBatch(csvUrl: string | null): Promise<Submitted> {
           rows: rows.length,
           reused: true,
           started_at: startedAt,
-          job_key: key,
+          rows_hash: rowsHash(rows),
         };
       }
     }
@@ -277,7 +283,7 @@ async function submitBatch(csvUrl: string | null): Promise<Submitted> {
       rows: rows.length,
       reused: false,
       started_at: startedAt,
-      job_key: key,
+      rows_hash: rowsHash(rows),
     };
   } catch (error) {
     if (isPermanent(error)) return { error: `OpenAI error ${error.status}: ${error.message}` };
@@ -329,7 +335,7 @@ type ResultLine = {
 async function collectResults(
   batchId: string,
   csvUrl: string | null,
-  expectedJobKey: string | null = null,
+  expectedRowsHash: string | null = null,
 ): Promise<Collected> {
   const client = openaiClient();
   if (!client) return { batch_id: batchId, error: "OPENAI_API_KEY is not set" };
@@ -341,12 +347,13 @@ async function collectResults(
   let errors = "";
   try {
     ({ valid: rows, invalid } = splitRows(await loadRows(csvUrl)));
-    if (expectedJobKey && jobKey(rows) !== expectedJobKey) {
+    const currentHash = rowsHash(rows);
+    if (expectedRowsHash && currentHash !== expectedRowsHash) {
       return {
         batch_id: batchId,
         error:
           `Source CSV changed between submitBatch and collectResults ` +
-          `(expected job_key ${expectedJobKey}, got ${jobKey(rows)})`,
+          `(expected rows_hash ${expectedRowsHash}, got ${currentHash})`,
       };
     }
     batch = await client.batches.retrieve(batchId);
@@ -475,7 +482,7 @@ export const enrichCsv = flow(
     const result = await ctx.step(
       "collectResults",
       collectResults,
-      [batchId, csvUrl ?? null, submitted.job_key],
+      [batchId, csvUrl ?? null, submitted.rows_hash],
       { retry: API_RETRY },
     );
     if ("error" in result) return result;

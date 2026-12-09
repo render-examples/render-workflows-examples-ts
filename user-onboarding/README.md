@@ -47,18 +47,23 @@ RENDER_USE_LOCAL_DEV=true node dist/client.js usr_1042 alex@example.com
 
 ## Inspect and cancel a sleeping flow on Render
 
-Deploy the workflow service on Render with multi-day delays configured as environment variables:
+In production, pass the multi-day delays as flow arguments (so each run pins its own sleep durations even if environment variables change later):
 
-```bash
-FIRST_NUDGE_DELAY=3d
-SECOND_NUDGE_DELAY=4d
+```typescript
+await render.workflows.startFlow(
+  `${SLUG}/onboardUser`,
+  [userId, email, false, "3d", "4d"],
+  { idempotencyKey: `onboard-${userId}` },
+);
 ```
 
-Then start a flow, watch it enter `sleeping` / `suspended`, and optionally cancel it (for example, if the user activates or unsubscribes mid-drip):
+`src/client.ts` reads `FIRST_NUDGE_DELAY` / `SECOND_NUDGE_DELAY` (defaulting to `"15s"`) and passes them explicitly as flow arguments. Start a flow, watch it enter `sleeping` / `suspended`, and optionally cancel it (for example, if the user activates or unsubscribes mid-drip):
 
 ```bash
 export RENDER_API_KEY=your-render-api-key
 export WORKFLOW_SLUG=user-onboarding
+export FIRST_NUDGE_DELAY=3d
+export SECOND_NUDGE_DELAY=4d
 
 # Start with idempotencyKey="onboard-usr_1042" and inspect sleeping status
 node dist/client.js usr_1042 alex@example.com
@@ -72,6 +77,6 @@ node dist/client.js usr_1042 alex@example.com --cancel
 1. Create a new **Workflow** service pointing to `user-onboarding/`.
 2. **Build command:** `npm install --include=dev && npm run build`
 3. **Start command:** `node dist/main.js`
-4. Optional environment variables:
-   - `FIRST_NUDGE_DELAY` (e.g. `3d`; default `15s`)
-   - `SECOND_NUDGE_DELAY` (e.g. `4d`; default `15s`)
+4. Optional fallback environment variables (used when callers omit delay arguments):
+   - `FIRST_NUDGE_DELAY` (default `15s`)
+   - `SECOND_NUDGE_DELAY` (default `15s`)

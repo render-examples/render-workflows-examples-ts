@@ -14,17 +14,20 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { Render } from "@renderinc/sdk";
 
 const SLUG = process.env.WORKFLOW_SLUG ?? "user-onboarding";
+const FIRST_NUDGE_DELAY = process.env.FIRST_NUDGE_DELAY ?? "15s";
+const SECOND_NUDGE_DELAY = process.env.SECOND_NUDGE_DELAY ?? "15s";
 
 const rawArgs = process.argv.slice(2);
 const shouldCancel = rawArgs.includes("--cancel");
 const positional = rawArgs.filter((arg) => arg !== "--cancel");
 const userId = positional[0] ?? "usr_1042";
 const email = positional[1] ?? "alex@example.com";
+const flowInput = [userId, email, false, FIRST_NUDGE_DELAY, SECOND_NUDGE_DELAY];
 
 const render = new Render();
 
 if (process.env.RENDER_USE_LOCAL_DEV === "true") {
-  const run = await render.workflows.runTask("onboardUser", [userId, email, false]);
+  const run = await render.workflows.runTask("onboardUser", flowInput);
   if (run.status !== "completed" && run.status !== "succeeded") {
     throw new Error(`Local run ${run.id} ended as ${run.status}: ${run.error}`);
   }
@@ -36,10 +39,10 @@ if (process.env.RENDER_USE_LOCAL_DEV === "true") {
 // Idempotency key guarantees a signup webhook retry won't start a duplicate drip.
 const idempotencyKey = `onboard-${userId}`;
 
-const first = await render.workflows.startFlow(`${SLUG}/onboardUser`, [userId, email, false], {
+const first = await render.workflows.startFlow(`${SLUG}/onboardUser`, flowInput, {
   idempotencyKey,
 });
-const second = await render.workflows.startFlow(`${SLUG}/onboardUser`, [userId, email, false], {
+const second = await render.workflows.startFlow(`${SLUG}/onboardUser`, flowInput, {
   idempotencyKey,
 });
 
