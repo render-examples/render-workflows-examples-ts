@@ -7,7 +7,7 @@ A customer analytics pipeline demonstrating Render Workflows' **Flow + Task hybr
 - Durable Flow orchestration (`runDataPipeline`) with checkpointed `ctx.step` stages and explicit per-step retries
 - Delegating parallel fan-out from a Flow to a registered batch Task via `ctx.invoke(extractAllSources, [userIds])`
 - Combining isolated task fan-out (`Promise.all` + `ctx.run`) with inline transformation and aggregation steps
-- Catching `StepError` cleanly when an invoked task or inline step exhausts retries
+- Catching `StepError` cleanly when an invoked task or inline step exhausts retries (note: catching `StepError` returns `status: "failed"` inside a `succeeded` flow run; re-throw if you want failed-run alerting)
 
 > **TypeScript SDK 1.15.0+ note:** TypeScript flows also support direct `Promise.all` / `Promise.race` over `ctx.step` and `ctx.invoke`. Delegating fan-out to a batch task via `ctx.invoke` isolates heavy extraction compute on its own container and stays portable across Python and TypeScript.
 

@@ -27,7 +27,7 @@ researchAgent (flow: durable orchestrator)
 ## Prerequisites
 
 - Node.js 18+
-- [Render CLI](https://render.com/docs/cli) **2.42.0+** (required for local durable flows with `ctx.sleep`, `ctx.invoke`, and `flows list --local`)
+- [Render CLI](https://render.com/docs/cli) **2.42.0+** (required to run `ctx.sleep` and `ctx.invoke` locally)
 - No API keys required
 
 ## Run locally

@@ -60,7 +60,7 @@ for (let i = 0; i < 10; i++) {
     details.status === "canceled"
   ) {
     console.log(JSON.stringify(details.results?.[0] ?? { error: details.error }, null, 2));
-    process.exit(0);
+    process.exit(details.status === "succeeded" ? 0 : 1);
   }
   await sleep(1000);
 }

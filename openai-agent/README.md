@@ -8,7 +8,7 @@ A customer support agent built on the OpenAI Responses API with the plain `opena
 
 - Running a multi-round OpenAI Responses API tool loop inside a durable `flow()`
 - Checkpointing every model call (`llmRound_R`) and tool call (`tool_R_I_<name>`) with `ctx.step`
-- Explicit per-step retry policies for OpenAI / read-only lookups, while keeping `processRefund` at 0 retries with a business idempotency key (`refund:<orderId>`)
+- Explicit per-step retry policies for OpenAI / read-only lookups, while keeping `processRefund` at 0 retries with a business idempotency key (`refund:<orderId>`). The example uses an in-process `Map` for demonstration; in production, back side-effect idempotency with a database unique constraint or payment-provider `Idempotency-Key` header (see [`idempotent-side-effects`](../idempotent-side-effects/)).
 - Catching `StepError` so exhausted tool calls feed back to the model cleanly
 - Returning permanent API errors as results so retries aren't wasted
 
@@ -27,7 +27,7 @@ multiTurnConversation (flow)
 ## Prerequisites
 
 - Node.js 22+ (required by `openai` 7)
-- The [Render CLI](https://render.com/docs/cli) (v2.37.0+ for local durable flows)
+- The [Render CLI](https://render.com/docs/cli) (v2.42.0+ for local durable flows)
 - An [OpenAI API key](https://platform.openai.com/api-keys)
 
 ## Setup

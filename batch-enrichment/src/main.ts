@@ -25,9 +25,12 @@ const MODEL = process.env.OPENAI_MODEL ?? "gpt-6.2-sol";
 
 // How long the flow durably sleeps between status checks (5s–30d).
 // Supports BATCH_POLL_INTERVAL (e.g. "60s", "5m") or legacy BATCH_POLL_SECONDS.
+const parsedPollSeconds = Number(process.env.BATCH_POLL_SECONDS ?? "60");
+const safePollSeconds = Number.isFinite(parsedPollSeconds)
+  ? Math.max(5, Math.round(parsedPollSeconds))
+  : 60;
 const POLL_INTERVAL: DurationString =
-  (process.env.BATCH_POLL_INTERVAL as DurationString | undefined) ??
-  `${BigInt(Math.max(5, Math.round(Number(process.env.BATCH_POLL_SECONDS ?? "60"))))}s`;
+  (process.env.BATCH_POLL_INTERVAL as DurationString | undefined) ?? `${BigInt(safePollSeconds)}s`;
 
 // Upper bound on status checks (well under Render's 10,000-step flow limit).
 // At the default 60s interval, 2,000 checks cover over 33 hours.
@@ -213,7 +216,7 @@ function batchSummary(batch: OpenAI.Batches.Batch) {
 // ---- Inline Step Functions ----
 
 type Submitted =
-  | { batch_id: string; rows: number; reused: boolean; started_at: number }
+  | { batch_id: string; rows: number; reused: boolean; started_at: number; job_key: string }
   | { error: string; invalid?: Failure[] };
 
 /**
@@ -247,7 +250,13 @@ async function submitBatch(csvUrl: string | null): Promise<Submitted> {
         !["failed", "expired", "cancelled", "cancelling"].includes(batch.status)
       ) {
         console.log(`[SUBMIT] Reusing batch ${batch.id} (${batch.status})`);
-        return { batch_id: batch.id, rows: rows.length, reused: true, started_at: startedAt };
+        return {
+          batch_id: batch.id,
+          rows: rows.length,
+          reused: true,
+          started_at: startedAt,
+          job_key: key,
+        };
       }
     }
 
@@ -263,7 +272,13 @@ async function submitBatch(csvUrl: string | null): Promise<Submitted> {
       metadata: { job_key: key, source: "render-workflows-batch-enrichment" },
     });
     console.log(`[SUBMIT] Created batch ${batch.id} with ${rows.length} requests`);
-    return { batch_id: batch.id, rows: rows.length, reused: false, started_at: startedAt };
+    return {
+      batch_id: batch.id,
+      rows: rows.length,
+      reused: false,
+      started_at: startedAt,
+      job_key: key,
+    };
   } catch (error) {
     if (isPermanent(error)) return { error: `OpenAI error ${error.status}: ${error.message}` };
     throw error;
@@ -311,7 +326,11 @@ type ResultLine = {
  * Download output and error files, validate every answer, and join back to
  * rows by custom_id (output order isn't guaranteed to match input order).
  */
-async function collectResults(batchId: string, csvUrl: string | null): Promise<Collected> {
+async function collectResults(
+  batchId: string,
+  csvUrl: string | null,
+  expectedJobKey: string | null = null,
+): Promise<Collected> {
   const client = openaiClient();
   if (!client) return { batch_id: batchId, error: "OPENAI_API_KEY is not set" };
 
@@ -322,6 +341,14 @@ async function collectResults(batchId: string, csvUrl: string | null): Promise<C
   let errors = "";
   try {
     ({ valid: rows, invalid } = splitRows(await loadRows(csvUrl)));
+    if (expectedJobKey && jobKey(rows) !== expectedJobKey) {
+      return {
+        batch_id: batchId,
+        error:
+          `Source CSV changed between submitBatch and collectResults ` +
+          `(expected job_key ${expectedJobKey}, got ${jobKey(rows)})`,
+      };
+    }
     batch = await client.batches.retrieve(batchId);
     if (batch.output_file_id) output = await (await client.files.content(batch.output_file_id)).text();
     if (batch.error_file_id) errors = await (await client.files.content(batch.error_file_id)).text();
@@ -445,7 +472,12 @@ export const enrichCsv = flow(
       return { batch_id: batchId, error: "Batch failed validation", details: finished.errors };
     }
 
-    const result = await ctx.step("collectResults", collectResults, [batchId, csvUrl ?? null], { retry: API_RETRY });
+    const result = await ctx.step(
+      "collectResults",
+      collectResults,
+      [batchId, csvUrl ?? null, submitted.job_key],
+      { retry: API_RETRY },
+    );
     if ("error" in result) return result;
     return {
       ...result,

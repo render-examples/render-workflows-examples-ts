@@ -6,7 +6,7 @@ A durable 3-stage ETL pipeline built with Render Workflows **Flows** and **Steps
 
 - Durable Flow orchestration (`extractCsv` → `transformRecords` → `loadStatistics`) with checkpointed `ctx.step` stages
 - Explicit per-step retry policies (`ctx.step` defaults to 0 retries) so a failing stage retries without re-running earlier completed stages
-- Catchable `StepError` handling that preserves already-checkpointed extract and transform metrics
+- Catchable `StepError` handling that preserves already-checkpointed extract and transform metrics (note: catching `StepError` marks the flow run itself `succeeded`; re-throw if you want failed-run alerting)
 - Deterministic replay (timestamps live inside steps, never directly in the flow body)
 
 ## Flow structure
@@ -20,7 +20,7 @@ runEtlPipeline (flow)
 
 ## Run locally
 
-Requires Node.js 18+ and the [Render CLI](https://render.com/docs/cli) (v2.37.0+ for local durable flows):
+Requires Node.js 18+ and the [Render CLI](https://render.com/docs/cli) (v2.42.0+ for local durable flows):
 
 ```bash
 npm install

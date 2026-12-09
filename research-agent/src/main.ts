@@ -25,7 +25,7 @@ type SourceDoc = {
 
 type ResearchBrief = {
   topic: string;
-  mode: "model-ready" | "zero-key-demo";
+  hasModelKey: boolean;
   usedFallback: boolean;
   points: string[];
   summary: string;
@@ -78,7 +78,7 @@ function synthesize(topic: string, points: string[], usedFallback: boolean): Res
   // once OPENAI_API_KEY or ANTHROPIC_API_KEY is set in your environment.
   return {
     topic,
-    mode: hasModelKey ? "model-ready" : "zero-key-demo",
+    hasModelKey,
     usedFallback,
     points,
     summary: `Brief for "${topic}":\n${points.map((p) => `- ${p}`).join("\n")}`,

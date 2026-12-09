@@ -1,11 +1,16 @@
 import "dotenv/config";
-import { createHash } from "node:crypto";
 import express from "express";
-import multer from "multer";
+import multer, { MulterError } from "multer";
 import { Render, ClientError, ServerError, AbortError } from "@renderinc/sdk";
 
+// 1 MB raw CSV -> ~3 MB parsed JSON, staying under Render's 4 MB step payload cap.
+const MAX_UPLOAD_BYTES = 1_000_000;
+
 const app = express();
-const upload = multer({ storage: multer.memoryStorage() });
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: MAX_UPLOAD_BYTES },
+});
 
 function isLocalDev(): boolean {
   return process.env.RENDER_USE_LOCAL_DEV === "true";
@@ -31,12 +36,11 @@ function getFlowIdentifier(flowName: string = "analyzeFile"): string {
   return `${serviceSlug}/${flowName}`;
 }
 
-function deriveIdempotencyKey(fileContent: string, headerValue?: string): string {
+function normalizeIdempotencyKey(headerValue?: string): string | undefined {
   if (headerValue && headerValue.trim().length > 0) {
     return headerValue.trim();
   }
-  const digest = createHash("sha256").update(fileContent, "utf-8").digest("hex").slice(0, 16);
-  return `analyze-file:${digest}`;
+  return undefined;
 }
 
 function handleClientError(error: unknown, res: express.Response): void {
@@ -92,9 +96,9 @@ app.post("/analyze", upload.single("file"), async (req, res) => {
     const fileContent = file.buffer.toString("utf-8");
     const client = getClient();
     const flowIdentifier = getFlowIdentifier("analyzeFile");
-    const idempotencyKey = deriveIdempotencyKey(fileContent, req.header("x-idempotency-key"));
+    const idempotencyKey = normalizeIdempotencyKey(req.header("x-idempotency-key"));
 
-    console.log(`Running flow ${flowIdentifier} for ${file.originalname} (key=${idempotencyKey})`);
+    console.log(`Running flow ${flowIdentifier} for ${file.originalname} (key=${idempotencyKey ?? "none"})`);
 
     if (isLocalDev()) {
       const run = await client.workflows.runTask(flowIdentifier, [fileContent]);
@@ -111,7 +115,11 @@ app.post("/analyze", upload.single("file"), async (req, res) => {
       return;
     }
 
-    const run = await client.workflows.runFlow(flowIdentifier, [fileContent], { idempotencyKey });
+    const run = await client.workflows.runFlow(
+      flowIdentifier,
+      [fileContent],
+      idempotencyKey ? { idempotencyKey } : undefined,
+    );
     if (run.status !== "succeeded") {
       res.status(500).json({ detail: `Flow run ${run.id} ended as ${run.status}: ${run.error}` });
       return;
@@ -143,28 +151,30 @@ app.post("/analyze/async", upload.single("file"), async (req, res) => {
     const fileContent = file.buffer.toString("utf-8");
     const client = getClient();
     const flowIdentifier = getFlowIdentifier("analyzeFile");
-    const idempotencyKey = deriveIdempotencyKey(fileContent, req.header("x-idempotency-key"));
+    const idempotencyKey = normalizeIdempotencyKey(req.header("x-idempotency-key"));
 
-    console.log(`Starting flow ${flowIdentifier} for ${file.originalname} (key=${idempotencyKey})`);
+    console.log(`Starting flow ${flowIdentifier} for ${file.originalname} (key=${idempotencyKey ?? "none"})`);
 
     if (isLocalDev()) {
       const started = await client.workflows.startTask(flowIdentifier, [fileContent]);
       res.status(202).json({
         flow_run_id: started.taskRunId,
         status: "pending",
-        idempotency_key: idempotencyKey,
+        idempotency_key: idempotencyKey ?? null,
         poll_url: `/runs/${started.taskRunId}`,
       });
       return;
     }
 
-    const started = await client.workflows.startFlow(flowIdentifier, [fileContent], {
-      idempotencyKey,
-    });
+    const started = await client.workflows.startFlow(
+      flowIdentifier,
+      [fileContent],
+      idempotencyKey ? { idempotencyKey } : undefined,
+    );
     res.status(202).json({
       flow_run_id: started.id,
       status: started.status,
-      idempotency_key: idempotencyKey,
+      idempotency_key: idempotencyKey ?? null,
       poll_url: `/runs/${started.id}`,
     });
   } catch (error) {
@@ -198,6 +208,16 @@ app.get("/runs/:flowRunId", async (req, res) => {
   } catch (error) {
     handleClientError(error, res);
   }
+});
+
+app.use((err: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
+  if (err instanceof MulterError && err.code === "LIMIT_FILE_SIZE") {
+    res.status(413).json({
+      detail: `CSV file exceeds the ${MAX_UPLOAD_BYTES.toLocaleString()}-byte upload limit (parsed rows must fit within the 4 MB workflow step payload cap).`,
+    });
+    return;
+  }
+  next(err);
 });
 
 const PORT = parseInt(process.env.PORT ?? "8000", 10);

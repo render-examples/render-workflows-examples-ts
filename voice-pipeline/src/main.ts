@@ -22,9 +22,10 @@ const LLM_MODEL = process.env.OPENAI_MODEL ?? "gpt-6.2-sol";
 const TTS_MODEL = process.env.OPENAI_TTS_MODEL ?? "gpt-audio-1.5";
 const TTS_VOICE = process.env.OPENAI_TTS_VOICE ?? "marin";
 
-// Audio travels as base64 inside flow input/step results. Keep raw audio under
-// 2.5 MB (about 2.5 minutes of 128 kbps MP3) to stay comfortably under limits.
-const MAX_AUDIO_BYTES = 2_500_000;
+// Audio travels as base64 inside flow input/step results (~33% overhead plus JSON).
+// Keep raw audio under 2 MB (~2 minutes of 128 kbps MP3) for comfortable headroom
+// under the 4 MB step payload limit.
+const MAX_AUDIO_BYTES = 2_000_000;
 
 // OpenAI errors that mean the request itself is wrong: unknown model, bad key,
 // unreadable audio. A retry can't fix them, so steps return them as results

@@ -23,8 +23,19 @@ import {
 
 // Durable sleeps support durations from "5s" up to "30d".
 // Use short delays locally ("15s") and multi-day delays in production (e.g. "3d", "4d").
-const FIRST_NUDGE_DELAY = (process.env.FIRST_NUDGE_DELAY ?? "15s") as DurationString;
-const SECOND_NUDGE_DELAY = (process.env.SECOND_NUDGE_DELAY ?? "15s") as DurationString;
+const DURATION_RE = /^\d+(s|m|h|d)$/;
+
+function parseDurationEnv(name: string, fallback: DurationString): DurationString {
+  const raw = process.env[name];
+  if (!raw) return fallback;
+  if (!DURATION_RE.test(raw)) {
+    throw new Error(`${name} must be a duration string like "15s", "5m", "2h", or "3d" (got "${raw}")`);
+  }
+  return raw as DurationString;
+}
+
+const FIRST_NUDGE_DELAY = parseDurationEnv("FIRST_NUDGE_DELAY", "15s");
+const SECOND_NUDGE_DELAY = parseDurationEnv("SECOND_NUDGE_DELAY", "15s");
 
 const SETUP_RETRY: Retry = { maxRetries: 2, waitDurationMs: 500, backoffScaling: 2.0 };
 const EMAIL_RETRY: Retry = { maxRetries: 3, waitDurationMs: 1000, backoffScaling: 2.0 };
@@ -127,6 +138,8 @@ export const onboardUser = flow(
     userId: string = "usr_1042",
     email: string = "alex@example.com",
     activatedBeforeNudge: boolean = false,
+    firstNudgeDelay: DurationString = FIRST_NUDGE_DELAY,
+    secondNudgeDelay: DurationString = SECOND_NUDGE_DELAY,
   ) {
     console.log(`[ONBOARD] Starting onboarding flow for ${userId} (${email})`);
 
@@ -146,8 +159,8 @@ export const onboardUser = flow(
       emailsSent.push(welcome);
 
       // Durable timer: execution suspends with zero compute cost until the delay elapses.
-      console.log(`[ONBOARD] Sleeping ${FIRST_NUDGE_DELAY} before activation check`);
-      await ctx.sleep(FIRST_NUDGE_DELAY);
+      console.log(`[ONBOARD] Sleeping ${firstNudgeDelay} before activation check`);
+      await ctx.sleep(firstNudgeDelay);
 
       const activation = await ctx.step(
         "checkActivation",
@@ -165,7 +178,7 @@ export const onboardUser = flow(
           user_id: userId,
           workspace,
           emails_sent: emailsSent,
-          delays: { first_nudge: FIRST_NUDGE_DELAY },
+          delays: { first_nudge: firstNudgeDelay },
         };
       }
 
@@ -177,8 +190,8 @@ export const onboardUser = flow(
       );
       emailsSent.push(nudge);
 
-      console.log(`[ONBOARD] Sleeping ${SECOND_NUDGE_DELAY} before CS escalation`);
-      await ctx.sleep(SECOND_NUDGE_DELAY);
+      console.log(`[ONBOARD] Sleeping ${secondNudgeDelay} before CS escalation`);
+      await ctx.sleep(secondNudgeDelay);
 
       const csAlert = await ctx.step(
         "notifyCsTeam",
@@ -196,8 +209,8 @@ export const onboardUser = flow(
         emails_sent: emailsSent,
         cs_alert: csAlert,
         delays: {
-          first_nudge: FIRST_NUDGE_DELAY,
-          second_nudge: SECOND_NUDGE_DELAY,
+          first_nudge: firstNudgeDelay,
+          second_nudge: secondNudgeDelay,
         },
       };
     } catch (error) {

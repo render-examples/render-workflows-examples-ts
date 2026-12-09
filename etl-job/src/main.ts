@@ -58,6 +58,9 @@ function extractCsvData(filePath: string): RawRecord[] {
 
   const fullPath = resolve(filePath);
   if (!existsSync(fullPath)) {
+    if (filePath !== "sample_data.csv") {
+      throw new Error(`Source CSV file not found: ${filePath}`);
+    }
     console.warn(`[EXTRACT] File ${filePath} not found, using built-in sample data`);
     return [
       { id: "1", name: "Alice", email: "alice@example.com", age: "28", country: "USA" },

@@ -25,9 +25,10 @@ Workflow Service (workflow-service/ — flow())
 
 - **Durable multi-stage Flow (`workflow-service/src/main.ts`)**: `analyzeFile` runs four checkpointed `ctx.step` stages with explicit retries (`STEP_RETRY`) and catchable `StepError` handling. *(In `@renderinc/sdk` 1.15.0+, independent steps like `calculateStatistics` and `identifyTrends` can also be awaited concurrently with `Promise.all`; this example keeps them sequential for parity with the Python repo.)*
 - **Web API → Flow Client SDK (`api-service/src/main.ts`)**:
-  - `POST /analyze` calls `client.workflows.runFlow(...)` with an idempotency key (`X-Idempotency-Key` header or SHA-256 hash of the uploaded CSV), checks `run.status === "succeeded"`, and returns `flow_run_id` + results.
+  - `POST /analyze` calls `client.workflows.runFlow(...)` (passing an optional `X-Idempotency-Key` header), checks `run.status === "succeeded"`, and returns `flow_run_id` + results.
   - `POST /analyze/async` calls `client.workflows.startFlow(...)` and returns `202 Accepted` with `flow_run_id` and `poll_url`.
   - `GET /runs/:flowRunId` calls `client.workflows.getFlowRun(...)` to inspect run status and results.
+  - Uploads are capped at **1 MB** (`413 Payload Too Large`) so parsed JSON rows stay under the 4 MB step payload cap; for larger files, upload to object storage and pass a URL or key instead of raw CSV text.
 - **Blueprint deployment (`render.yaml`)**: Provisions both the `workflow` service and the `web` service, automatically wiring `WORKFLOW_SERVICE_SLUG` from the workflow service.
 
 Compare with [web-service-api](../web-service-api/) for a minimal two-service API backed by a standalone Task (`startTask`).
@@ -35,7 +36,7 @@ Compare with [web-service-api](../web-service-api/) for a minimal two-service AP
 ## Prerequisites
 
 - Node.js 20+
-- The [Render CLI](https://render.com/docs/cli) for local development
+- The [Render CLI](https://render.com/docs/cli) **2.42.0+** for local development
 
 ## Run locally
 

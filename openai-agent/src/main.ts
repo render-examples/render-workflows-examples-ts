@@ -7,7 +7,9 @@
  * Every model call and tool call runs as its own checkpointed step. Read-only
  * tools and OpenAI calls configure explicit per-step retries, while
  * `processRefund` keeps 0 retries and uses an explicit business idempotency
- * key (`refund:<orderId>`) so replays never double-refund.
+ * key (`refund:<orderId>`). Note: `processedRefunds` below is an in-process
+ * demo stub; in production, back the key with a database unique constraint or
+ * a payment-provider `Idempotency-Key` header (see `../idempotent-side-effects/`).
  */
 import "dotenv/config";
 import {
@@ -39,8 +41,10 @@ const TOOL_RETRY: Retry = {
 // not a code change.
 const DEFAULT_MODEL = process.env.OPENAI_MODEL ?? "gpt-6.2-sol";
 
-// In-process idempotency guard standing in for a database unique constraint or
-// payment provider Idempotency-Key header (e.g. Stripe).
+// In-process demo guard. Because a replay on a new container starts with an
+// empty Map, production side effects must back this key with a database unique
+// constraint or a payment provider's Idempotency-Key header (e.g. Stripe);
+// see ../idempotent-side-effects/ for a Postgres-backed example.
 const processedRefunds = new Map<string, Record<string, unknown>>();
 
 function createOpenAIClient(): OpenAI {
@@ -330,12 +334,22 @@ async function runAgentTurn(
     for (let i = 0; i < llmResponse.tool_calls.length; i++) {
       const call = llmResponse.tool_calls[i];
       const stepName = `${turnPrefix}tool_${round}_${i + 1}_${call.name}`;
-      const result = await runToolStep(
-        ctx,
-        stepName,
-        call.name,
-        JSON.parse(call.arguments) as Record<string, string>,
-      );
+      let parsedArgs: Record<string, string> | null = null;
+      let parseError: string | null = null;
+      try {
+        const parsed: unknown = call.arguments ? JSON.parse(call.arguments) : {};
+        if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+          parseError = "tool arguments must be a JSON object";
+        } else {
+          parsedArgs = parsed as Record<string, string>;
+        }
+      } catch (err) {
+        parseError = err instanceof Error ? err.message : String(err);
+      }
+
+      const result = parseError
+        ? { error: `Invalid tool arguments for ${call.name}: ${parseError}` }
+        : await runToolStep(ctx, stepName, call.name, parsedArgs!);
       toolResults.push({ tool: call.name, result });
       inputItems.push({
         type: "function_call_output",

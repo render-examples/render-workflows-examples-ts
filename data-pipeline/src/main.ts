@@ -300,6 +300,10 @@ function aggregateInsights(enrichedData: { data: EnrichedUser[] }) {
 export const runDataPipeline = flow(
   { name: "runDataPipeline" },
   async function runDataPipeline(ctx: FlowContext, userIds: string[]) {
+    if (!userIds || userIds.length === 0) {
+      return { status: "failed", error: "userIds must contain at least one user ID" };
+    }
+
     console.log(`[PIPELINE] Starting data pipeline flow for ${userIds.length} users`);
 
     try {
@@ -321,6 +325,14 @@ export const runDataPipeline = flow(
         retry: STEP_RETRY,
       });
 
+      if ("error" in insights) {
+        return {
+          status: "failed",
+          error: insights.error,
+          completed_at: insights.generated_at,
+        };
+      }
+
       return {
         status: "success",
         user_count: userIds.length,
@@ -331,7 +343,7 @@ export const runDataPipeline = flow(
             engagement: engagementData.count,
           },
           transform: { enriched_users: enrichedData.count },
-          aggregate: { insights },
+          aggregate: { total_users: insights.total_users },
         },
         insights,
         completed_at: insights.generated_at,
