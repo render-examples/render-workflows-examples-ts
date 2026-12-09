@@ -7,7 +7,7 @@ description: Check many web pages with headless Chromium (Playwright), one task 
 
 workflowsRoot: .
 
-renderBuildCommand: npm install && PLAYWRIGHT_BROWSERS_PATH=0 npx playwright install --only-shell chromium && npm run build
+renderBuildCommand: npm install --include=dev && PLAYWRIGHT_BROWSERS_PATH=0 npx playwright install --only-shell chromium && npm run build
 renderStartCommand: node dist/main.js
 
 nextSteps:

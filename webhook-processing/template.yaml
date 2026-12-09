@@ -7,7 +7,7 @@ description: GitHub webhook receiver that verifies signatures, acks fast, and pr
 
 workflowsRoot: .
 
-renderBuildCommand: npm install && npm run build
+renderBuildCommand: npm install --include=dev && npm run build
 renderStartCommand: node dist/workflow.js
 
 nextSteps:

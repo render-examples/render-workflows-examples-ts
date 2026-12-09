@@ -7,7 +7,7 @@ description: Support-ticket triage agent built with the OpenAI Agents SDK, run a
 
 workflowsRoot: .
 
-renderBuildCommand: npm install && npm run build
+renderBuildCommand: npm install --include=dev && npm run build
 renderStartCommand: node dist/main.js
 
 nextSteps:

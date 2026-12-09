@@ -7,7 +7,7 @@ description: Price an option with millions of simulated paths, fanned out across
 
 workflowsRoot: .
 
-renderBuildCommand: npm install && npm run build
+renderBuildCommand: npm install --include=dev && npm run build
 renderStartCommand: node dist/main.js
 
 nextSteps:

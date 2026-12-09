@@ -7,7 +7,7 @@ description: Resumable Postgres backfill as a flow, one checkpointed step per ch
 
 workflowsRoot: .
 
-renderBuildCommand: npm install && npm run build
+renderBuildCommand: npm install --include=dev && npm run build
 renderStartCommand: node dist/main.js
 
 nextSteps:

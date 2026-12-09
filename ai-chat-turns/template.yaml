@@ -7,7 +7,7 @@ description: Chat app where each turn runs as a workflow task, with an Express s
 
 workflowsRoot: .
 
-renderBuildCommand: npm install && npm run build
+renderBuildCommand: npm install --include=dev && npm run build
 renderStartCommand: node dist/workflow.js
 
 nextSteps:

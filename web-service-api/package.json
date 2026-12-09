@@ -12,7 +12,7 @@
     "api": "node dist/api.js"
   },
   "dependencies": {
-    "@renderinc/sdk": "1.11.0",
+    "@renderinc/sdk": "1.15.0",
     "express": "5.3.0"
   },
   "devDependencies": {

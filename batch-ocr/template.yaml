@@ -11,7 +11,7 @@ description: OCR over many scanned PDFs with Tesseract and Poppler, on a Docker-
 
 workflowsRoot: .
 
-renderBuildCommand: npm install && npm run build
+renderBuildCommand: npm install --include=dev && npm run build
 renderStartCommand: node dist/main.js
 
 nextSteps:

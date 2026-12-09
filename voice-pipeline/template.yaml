@@ -7,7 +7,7 @@ description: Answer a recorded voice message with speech-to-text, an LLM reply a
 
 workflowsRoot: .
 
-renderBuildCommand: npm install && npm run build
+renderBuildCommand: npm install --include=dev && npm run build
 renderStartCommand: node dist/main.js
 
 nextSteps:
