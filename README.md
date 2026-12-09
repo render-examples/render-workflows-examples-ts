@@ -6,7 +6,8 @@ Example projects demonstrating [Render Workflows](https://render.com/docs/workfl
 
 | Example | Description |
 |---------|-------------|
-| [hello-world](./hello-world) | Simplest workflow — learn tasks, subtasks, and orchestration |
+| [hello-world](./hello-world) | Simplest workflow — learn Flows, checkpointed Steps, task invocation, and parallel fan-out Tasks |
+| [research-agent](./research-agent) | Zero-key durable research agent Flow chaining `ctx.step`, `ctx.sleep`, `ctx.invoke`, and catchable `StepError` fallback |
 | [etl-job](./etl-job) | Extract, transform, load pipeline with retry handling |
 | [data-pipeline](./data-pipeline) | Multi-source data pipeline with enrichment and segmentation |
 | [file-processing](./file-processing) | Import CSV FAQs, JSON articles, and text guides in parallel |
@@ -27,7 +28,7 @@ Example projects demonstrating [Render Workflows](https://render.com/docs/workfl
 | [claude-agent-sdk](./claude-agent-sdk) | Support-ticket triage agent built with the Claude Agent SDK, run as a task |
 | [ai-chat-turns](./ai-chat-turns) | Chat app where each turn is a workflow task, with an Express API and Postgres |
 | [order-saga](./order-saga) | Checkout flow with checkpointed steps that refunds and releases stock when a later step fails |
-| [batch-enrichment](./batch-enrichment) | Enrich every row of a CSV through the OpenAI Batch API, with a 24-hour wait on the flex plan |
+| [batch-enrichment](./batch-enrichment) | Enrich every row of a CSV through the OpenAI Batch API as a durable Flow with `ctx.sleep` |
 | [browser-screenshots](./browser-screenshots) | Check many web pages with headless Chromium (Playwright), one task run per URL with a concurrency cap |
 | [product-image-import](./product-image-import) | Bulk-import product images from URLs: WebP/AVIF variants with sharp, a blurhash and vision-model alt text per image |
 | [ffmpeg-transcode](./ffmpeg-transcode) | Video to HLS renditions and thumbnails with ffmpeg, one 4 CPU / 16 GB task run per video |
