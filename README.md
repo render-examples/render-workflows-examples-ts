@@ -6,7 +6,7 @@ Example projects demonstrating [Render Workflows](https://render.com/docs/workfl
 
 | Example | Description |
 |---------|-------------|
-| [hello-world](./hello-world) | Simplest workflow — learn Flows, checkpointed Steps, task invocation, and parallel fan-out Tasks |
+| [hello-world](./hello-world) | Simplest workflow — learn Flows (`sumSquares` chaining tasks via `ctx.invoke`), Tasks, and custom retries |
 | [research-agent](./research-agent) | Zero-key durable research agent Flow chaining `ctx.step`, `ctx.sleep`, `ctx.invoke`, and catchable `StepError` fallback |
 | [etl-job](./etl-job) | Extract, transform, load pipeline with retry handling |
 | [data-pipeline](./data-pipeline) | Multi-source data pipeline with enrichment and segmentation |
