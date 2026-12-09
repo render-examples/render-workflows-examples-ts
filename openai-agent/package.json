@@ -12,7 +12,7 @@
     "dev": "tsx src/main.ts"
   },
   "dependencies": {
-    "@renderinc/sdk": "1.11.0",
+    "@renderinc/sdk": "1.15.0",
     "dotenv": "16.6.1",
     "openai": "7.66.0"
   },

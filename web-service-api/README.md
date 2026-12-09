@@ -11,6 +11,8 @@ The smallest correct way to put a web service in front of a workflow: an Express
 - Keeping `RENDER_API_KEY` on the server, with the web service as the only caller of the workflow
 - A task that needs no API keys: it builds a sales report from a bundled dataset and retries if an attempt fails
 
+> **Why a Task (not a Flow)?** This is the minimal two-service pattern for triggering a single standalone background job via `startTask`. For a two-service Web API triggering a multi-stage durable Flow (`startFlow` / `runFlow`), see [file-analyzer](../file-analyzer/).
+
 ## How it works
 
 ```
@@ -112,7 +114,7 @@ Fork this repository. You can deploy the Blueprint from the CLI or Dashboard.
 
 Supply `RENDER_API_KEY` for the web service: a [Render API key](https://render.com/docs/api-keys) created in the same workspace as the workflow. Grant it **Workflows: Read** (to read runs and their results) and **Run workflow tasks: Run** (to start runs), and nothing else. The API starts `<WORKFLOW_SLUG>/buildReport`.
 
-If you used `render workflows init` and your project is at the repository root, remove both `rootDir` entries from the Blueprint before pushing your code. Omit `--path` in the CLI or leave **Blueprint Path** at its default in the Dashboard.
+If you copied this example to the root of your own repository, remove both `rootDir` entries from the Blueprint before pushing your code. Omit `--path` in the CLI or leave **Blueprint Path** at its default in the Dashboard.
 
 The API key stays on the web service. Anyone holding it can start and read any task run in the workspace, so never ship it to a browser, a mobile app, or a client script. Clients call your API instead, and the API decides what they may start. To try the deployed API:
 
