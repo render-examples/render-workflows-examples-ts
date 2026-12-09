@@ -13,6 +13,8 @@ Run a tool-calling agent built with the [Vercel AI SDK](https://ai-sdk.dev/docs/
 
 The AI SDK runs the tool loop (model calls and tool calls) inside a single task run. For an agent loop where every model call and tool call is its own checkpointed step inside a durable flow, see [openai-agent](../openai-agent/).
 
+> **Why a Task (not a Flow)?** Because the Vercel AI SDK owns its `ToolLoopAgent` iteration loop, running each ticket as a standalone `task()` lets `triageBatch` fan out tickets in parallel with clean per-ticket retries.
+
 ### How this differs from `openai-agents-sdk`
 
 This example solves the same problem as [openai-agents-sdk](../openai-agents-sdk/), with the same tickets, tools, result shape and tasks, so you can compare the two.

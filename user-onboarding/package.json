@@ -1,0 +1,21 @@
+{
+  "name": "user-onboarding-workflow",
+  "version": "1.0.0",
+  "description": "Zero-key durable user onboarding drip flow demonstrating multi-day ctx.sleep and cancelFlowRun (TypeScript)",
+  "type": "module",
+  "scripts": {
+    "build": "tsc",
+    "typecheck": "tsc --noEmit",
+    "start": "node dist/main.js",
+    "dev": "tsx src/main.ts",
+    "client": "node dist/client.js"
+  },
+  "dependencies": {
+    "@renderinc/sdk": "1.15.0"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.7",
+    "tsx": "4.23.15",
+    "typescript": "5.9.3"
+  }
+}
