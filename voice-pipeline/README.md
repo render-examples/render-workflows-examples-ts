@@ -1,33 +1,32 @@
 # Voice pipeline on Render Workflows
 
-Answer a recorded voice message with speech-to-text, an LLM reply and text-to-speech, each running as its own Render Workflows task.
+Answer a recorded voice message with speech-to-text, an LLM reply, and text-to-speech inside a single durable Render Workflows **Flow** (`flow()` + `ctx.step`).
 
 ## What it shows
 
-- A three-step voice pipeline where each step (STT, LLM, TTS) is its own task run
-- An orchestrator task that chains the steps with `ctx.run` and returns the transcript, reply text and reply audio
-- Retrying each step on its own, and not the orchestrator, so a failed text-to-speech call doesn't rerun transcription
-- Moving audio between tasks as base64 inside the task arguments, under Render's 4 MB argument cap
+- A three-stage durable flow (`handleVoiceMessage`) where `transcribe`, `reply`, and `synthesize` each run as a checkpointed inline step (`ctx.step`)
+- Per-step retry policies (`OPENAI_RETRY`) so a transient text-to-speech failure retries only `synthesize` without re-calling STT or the LLM
+- Crash replay: if the worker restarts mid-run, completed steps return their recorded results without re-calling OpenAI
 - Returning errors a retry can't fix (empty audio, unknown model, missing API key) as results instead of throwing
-- Triggering the pipeline from another service with the Render SDK client
+- Triggering the deployed flow via `render.workflows.runFlow` (and supporting `RENDER_USE_LOCAL_DEV=true` for local testing)
 
-This is a batch pipeline: one recorded message in, one spoken reply out. Each step starts a new task run, so it suits voicemail, async voice notes and call follow-ups, not live back-and-forth conversation.
+This is a batch pipeline: one recorded message in, one spoken reply out. It suits voicemail, async voice notes, and call follow-ups, not live back-and-forth conversation.
 
-## Task tree
+## Flow structure
 
 ```
-handleVoiceMessage (orchestrator, no retries)
-  ├── transcribe   speech-to-text   OPENAI_STT_MODEL  (retries twice)
-  ├── reply        support answer   OPENAI_MODEL      (retries twice)
-  └── synthesize   text-to-speech   OPENAI_TTS_MODEL  (retries twice)
+handleVoiceMessage (flow)
+  ├── ctx.step("transcribe")  speech-to-text   OPENAI_STT_MODEL  (retries: 2)
+  ├── ctx.step("reply")       support answer   OPENAI_MODEL      (retries: 2)
+  └── ctx.step("synthesize")  text-to-speech   OPENAI_TTS_MODEL  (retries: 2)
 ```
 
-The support agent answers from the same orders and accounts as the [openai-agents-sdk](../openai-agents-sdk/) example. `sample-call.mp3` is a caller asking about ticket TCK-1001 from `tickets.json`. It was generated with the `synthesize` task in the `cedar` voice from the text in `sample-call.txt`.
+The support agent answers from the same orders and accounts as the [openai-agents-sdk](../openai-agents-sdk/) example. `sample-call.mp3` is a caller asking about ticket TCK-1001 from `tickets.json`.
 
 ## Prerequisites
 
 - Node.js 22+ (required by `openai` 7)
-- The [Render CLI](https://render.com/docs/cli)
+- The [Render CLI](https://render.com/docs/cli) (v2.37.0+ for local durable flows)
 - An [OpenAI API key](https://platform.openai.com/api-keys)
 
 ## Run locally
@@ -39,26 +38,20 @@ cp .env.example .env
 npm run build
 ```
 
-Start the local task server. It loads `.env` when it starts:
+Start the local dev server. It loads `.env` when it starts:
 
 ```bash
 render workflows dev -- node dist/main.js
 ```
 
-In another terminal, run one step on its own. Task input is a JSON array of the task's arguments:
+In another terminal, verify the flow is registered and send the sample voice message through the pipeline:
 
 ```bash
-render workflows tasks runs start reply --local \
-  --input='["Hi, I was charged two times for order ORD-2001 yesterday. Can you fix this?"]'
-```
-
-Send the sample voice message through the whole pipeline. `RENDER_USE_LOCAL_DEV=true` points the client at the local task server:
-
-```bash
+render workflows flows list --local
 RENDER_USE_LOCAL_DEV=true node dist/client.js
 ```
 
-The client prints the transcript and the reply, and saves the spoken reply to `reply.mp3`. Pass a path to send your own recording: `node dist/client.js my-message.wav`.
+The client prints the transcript and the reply, and saves the spoken reply to `reply.mp3`. Pass a path to send your own recording: `RENDER_USE_LOCAL_DEV=true node dist/client.js my-message.wav`.
 
 ### Models
 
@@ -69,7 +62,7 @@ The client prints the transcript and the reply, and saves the spoken reply to `r
 | `OPENAI_TTS_MODEL` | `gpt-audio-1.5` | `synthesize`, with [audio output from Chat Completions](https://developers.openai.com/api/docs/guides/audio-chat-completions) |
 | `OPENAI_TTS_VOICE` | `marin` | `synthesize` |
 
-`synthesize` doesn't use OpenAI's `/v1/audio/speech` endpoint because every model it serves is deprecated and shuts down on January 6, 2027 (see OpenAI's [deprecations](https://developers.openai.com/api/docs/deprecations)). `gpt-audio-1.5` is a conversational model, so the task hands it the text as a script to read and tells it not to reply. The task returns `spoken_text`, the model's transcript of the audio, so you can check it read the script word for word.
+`synthesize` doesn't use OpenAI's `/v1/audio/speech` endpoint because every model it serves is deprecated and shuts down on January 6, 2027 (see OpenAI's [deprecations](https://developers.openai.com/api/docs/deprecations)). `gpt-audio-1.5` is a conversational model, so the step hands it the text as a script to read and tells it not to reply.
 
 ## Deploy to Render
 
@@ -80,17 +73,15 @@ The client prints the transcript and the reply, and saves the spoken reply to `r
    | Field | Value |
    |---|---|
    | Language | Node |
-   | Root Directory | `voice-pipeline` (the folder that holds `package.json`). Leave it empty if this folder is the repository root. |
-   | Build Command | `npm install && npm run build` |
+   | Root Directory | `voice-pipeline` (leave empty if this folder is the repository root) |
+   | Build Command | `npm install --include=dev && npm run build` |
    | Start Command | `node dist/main.js` |
    | Region | Any |
-   | Environment variables | `OPENAI_API_KEY`, and optionally `OPENAI_MODEL`, `OPENAI_STT_MODEL`, `OPENAI_TTS_MODEL` and `OPENAI_TTS_VOICE` |
-
-4. Create the workflow. Once the first version is ready, run `reply` from the Dashboard with `["I was charged twice for order ORD-2001."]` as the input.
+   | Environment variables | `OPENAI_API_KEY`, and optionally `OPENAI_MODEL`, `OPENAI_STT_MODEL`, `OPENAI_TTS_MODEL`, `OPENAI_TTS_VOICE` |
 
 ## Trigger from another service
 
-`src/client.ts` sends a recording to `handleVoiceMessage` with the Render SDK and saves the spoken reply:
+`src/client.ts` sends a recording to `handleVoiceMessage` using `runFlow` and saves the spoken reply:
 
 ```bash
 export RENDER_API_KEY=your-render-api-key
@@ -105,30 +96,30 @@ import { Render } from "@renderinc/sdk";
 
 const render = new Render(); // reads RENDER_API_KEY
 
-const run = await render.workflows.runTask(`${SLUG}/handleVoiceMessage`, [audio.toString("base64"), "mp3"]);
-if (run.status === "completed") {
-  const result = run.results[0] as VoiceResult; // results holds the return value
-  console.log(result.transcript, result.reply);
-  writeFileSync("reply.mp3", Buffer.from(result.audio_base64!, "base64"));
+const run = await render.workflows.runFlow(`${SLUG}/handleVoiceMessage`, [
+  audio.toString("base64"),
+  "mp3",
+]);
+if (run.status !== "succeeded") {
+  throw new Error(`Flow run ${run.id} ended as ${run.status}: ${run.error}`);
 }
+const result = run.results?.[0] as VoiceResult;
+console.log(result.transcript, result.reply);
+writeFileSync("reply.mp3", Buffer.from(result.audio_base64!, "base64"));
 ```
 
-`runTask` waits for the run to finish. To start a run and check on it later, use `startTask` instead; it returns the run's `taskRunId`.
+`runFlow` waits for the run to finish and resolves with terminal `FlowRunDetails`. Always check `run.status === "succeeded"`. To start a flow and poll later, use `startFlow` + `getFlowRun`.
 
 ## Limits and gotchas
 
-- **Audio rides in the task arguments, so it's capped.** The combined arguments of a task run can't exceed 4 MB, and base64 makes audio a third bigger. `transcribe` and the client reject audio over 2.5 MB, about two and a half minutes of 128 kbps MP3. For longer recordings, upload the file to object storage and pass its URL or key instead of the bytes. See [limits](https://render.com/docs/workflows-limits).
-- **Render keeps the audio for 30 days.** Render retains each run's arguments and return value for 30 days, and here those include the caller's recording and the spoken reply. If recordings are sensitive, pass a storage reference instead. See [state retention](https://render.com/docs/workflows-limits#state-retention).
-- **A retry reruns one step, and bills it again.** Each step retries twice on its own, so a failed `synthesize` reruns only text-to-speech. `handleVoiceMessage` has retries off: a retry would rerun every step, including the ones that already succeeded. See [retries](https://render.com/docs/workflows-defining-tasks#retry-settings).
-- **Timeouts apply per attempt.** `timeoutSeconds: 120` bounds each attempt of a step, and a retry gets a fresh 120 seconds. See [timeouts](https://render.com/docs/workflows-defining-tasks#timeout).
-- **Errors a retry can't fix are returned, not thrown.** Empty or unreadable audio, an unsupported format, a missing `OPENAI_API_KEY`, or an OpenAI 400/401/403/404/422 comes back as `{ error: ... }`. `handleVoiceMessage` adds the `stage` that failed and keeps what earlier steps produced. A connection error or a 429 throws, so Render retries the step.
-- **Chained runs are rate limited.** Each voice message starts three chained runs. Render allows 1,000 chained runs per minute per workspace, and `ctx.run` fails rather than queues over that. See [rate limits](https://render.com/docs/workflows-limits#api-rate-limits).
+- **Audio rides in the flow input and step results.** Keep raw audio under 2.5 MB (about 2.5 minutes of 128 kbps MP3). For longer recordings or sensitive audio, store the file in object storage and pass a reference between steps instead of raw base64 bytes.
+- **Per-step retries bill only the retrying step.** Each step retries up to twice (`OPENAI_RETRY`), while completed earlier steps are checkpointed and never re-run on replay.
+- **Errors a retry can't fix are returned, not thrown.** Empty/unreadable audio, unsupported format, missing `OPENAI_API_KEY`, or OpenAI 400/401/403/404/422 come back as `{ error: ... }`. Transient network errors or 429/5xx throw so the step retries.
 
 ## Links
 
 - [Render Workflows](https://render.com/docs/workflows)
-- [Defining tasks](https://render.com/docs/workflows-defining-tasks)
-- [Triggering runs](https://render.com/docs/workflows-running)
+- [Defining flows](https://render.com/docs/workflows-defining-flows)
 - [Workflows SDK for TypeScript](https://render.com/docs/workflows-sdk-typescript)
 - [OpenAI speech to text](https://developers.openai.com/api/docs/guides/speech-to-text)
 - [OpenAI audio in Chat Completions](https://developers.openai.com/api/docs/guides/audio-chat-completions)

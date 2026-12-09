@@ -1,34 +1,49 @@
-# ETL Job - Extract, Transform, Load Pipeline
+# ETL Job - Durable Extract, Transform, Load Flow
 
-A structured ETL pipeline demonstrating data extraction from multiple sources, transformation with business rules, and loading into a destination — with built-in retry handling.
+A durable 3-stage ETL pipeline built with Render Workflows **Flows** and **Steps** (`flow()` + `ctx.step`). Zero external API keys required.
 
 ## What you'll learn
 
-- Multi-step task orchestration (extract → transform → load)
-- Retry configuration with exponential backoff
-- Error handling in workflow tasks
+- Durable Flow orchestration (`extractCsv` → `transformRecords` → `loadStatistics`) with checkpointed `ctx.step` stages
+- Explicit per-step retry policies (`ctx.step` defaults to 0 retries) so a failing stage retries without re-running earlier completed stages
+- Catchable `StepError` handling that preserves already-checkpointed extract and transform metrics
+- Deterministic replay (timestamps live inside steps, never directly in the flow body)
 
-## Workflow structure
+## Flow structure
 
 ```
-runEtlPipeline (orchestrator)
-  ├── extractCsvData     (extract)
-  ├── transformBatch     (transform)
-  │   └── validateRecord   (per-record)
-  └── computeStatistics  (load)
+runEtlPipeline (flow)
+  ├── ctx.step("extractCsv")        reads sample_data.csv (retries: 2)
+  ├── ctx.step("transformRecords")  validates & cleans all rows (retries: 2)
+  └── ctx.step("loadStatistics")    aggregates country/age metrics (retries: 2, catches StepError)
 ```
 
 ## Run locally
 
+Requires Node.js 18+ and the [Render CLI](https://render.com/docs/cli) (v2.37.0+ for local durable flows):
+
 ```bash
 npm install
 npm run build
-npm start
+render workflows dev -- node dist/main.js
+```
+
+In another terminal:
+
+```bash
+render workflows flows list --local
+render workflows tasks runs start runEtlPipeline --local --input='["sample_data.csv"]'
+```
+
+To watch `loadStatistics` retry and trigger the `StepError` handler without re-extracting:
+
+```bash
+render workflows tasks runs start runEtlPipeline --local --input='["sample_data.csv", true]'
 ```
 
 ## Deploy to Render
 
 Create a new **Workflow** service on Render:
 
-- **Build command:** `npm install && npm run build`
-- **Start command:** `npm start`
+- **Build command:** `npm install --include=dev && npm run build`
+- **Start command:** `node dist/main.js`
