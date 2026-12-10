@@ -1,21 +1,22 @@
 {
   "name": "batch-enrichment-workflow",
   "version": "1.0.0",
-  "description": "Batch CSV enrichment through the OpenAI Batch API, with a long durable wait on Render Workflows (TypeScript)",
+  "description": "Batch CSV enrichment through the OpenAI Batch API as a durable flow with ctx.sleep on Render Workflows (TypeScript)",
   "type": "module",
   "engines": {
     "node": ">=22"
   },
   "scripts": {
     "build": "tsc",
+    "typecheck": "tsc --noEmit",
     "start": "node dist/main.js",
     "dev": "tsx src/main.ts",
     "client": "node dist/client.js"
   },
   "dependencies": {
-    "@renderinc/sdk": "1.11.0",
+    "@renderinc/sdk": "1.15.0",
     "csv-parse": "7.0.3",
-    "openai": "7.65.0",
+    "openai": "7.66.0",
     "zod": "4.6.7"
   },
   "devDependencies": {
