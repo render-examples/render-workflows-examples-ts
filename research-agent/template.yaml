@@ -1,0 +1,32 @@
+# This file is used by `render workflows init` to scaffold new projects.
+# It tells the CLI how to display this template and what instructions to show
+# after scaffolding. You can safely ignore it when using this example directly.
+
+name: Research Agent
+description: Zero-key durable flow chaining ctx.step, ctx.sleep, ctx.invoke, and catchable StepError fallback
+
+workflowsRoot: .
+
+renderBuildCommand: npm install --include=dev && npm run build
+renderStartCommand: node dist/main.js
+
+nextSteps:
+  - label: Enter your project directory
+    command: cd {{dir}}
+  - label: Build the project
+    command: npm run build
+  - label: Start your local workflow server
+    command: render workflows dev -- {{startCommand}}
+    hint: Needs Render CLI 2.42.0 or later to run flows with ctx.sleep and ctx.invoke locally. No API keys required.
+  - label: Verify registration and run researchAgent (in another terminal)
+    command: "render workflows tasks runs start researchAgent --local --input='[\"render workflows\"]'"
+    hint: Runs searchDocs (ctx.step), sleeps 10s (ctx.sleep), invokes analyzeSources (ctx.invoke), and synthesizes a deterministic brief.
+  - label: Try the StepError fallback path
+    command: "render workflows tasks runs start researchAgent --local --input='[\"render workflows\", true]'"
+    hint: Simulates an exhausted analyzeSources task so you can observe StepError handling and fallbackAnalysis.
+  - label: Deploy your workflow service to Render
+    hint: |
+      To deploy this workflow to Render, first push this code to a remote repository. Then, create a workflow service from your Render Dashboard, connect it to your repository, and provide the following build and start commands:
+      • Build command: {{renderBuildCommand}}
+      • Start command: {{renderStartCommand}}
+      No environment variables are needed for zero-key mode; add OPENAI_API_KEY or ANTHROPIC_API_KEY when upgrading to live model calls.

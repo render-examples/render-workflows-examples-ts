@@ -1,4 +1,4 @@
-import { task, type TaskContext } from "@renderinc/sdk/workflows";
+import { flow, task, type FlowContext, type TaskContext } from "@renderinc/sdk/workflows";
 
 const calculateSquare = task(
   { name: "calculateSquare" },
@@ -7,14 +7,12 @@ const calculateSquare = task(
   },
 );
 
-const sumSquares = task(
+const sumSquares = flow(
   { name: "sumSquares" },
-  async function sumSquares(ctx: TaskContext, a: number, b: number): Promise<number> {
-    const [result1, result2] = await Promise.all([
-      ctx.run(calculateSquare, a),
-      ctx.run(calculateSquare, b),
-    ]);
-    return result1 + result2;
+  async function sumSquares(ctx: FlowContext, a: number, b: number): Promise<number> {
+    const first = await ctx.invoke(calculateSquare, [a]);
+    const second = await ctx.invoke(calculateSquare, [b]);
+    return first + second;
   },
 );
 

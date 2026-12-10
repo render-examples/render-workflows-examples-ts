@@ -158,7 +158,7 @@ Supply `RENDER_API_KEY` for the receiver: a [Render API key](https://render.com/
 
 The database uses the free plan, which expires after 30 days. A workspace can have one free database, so if yours already has one, change the database's `plan` in `render.yaml` before you deploy. See [free Postgres limits](https://render.com/docs/free#free-postgres).
 
-If you used `render workflows init` and your project is at the repository root, remove both `rootDir` entries from the Blueprint before pushing your code. Omit `--path` in the CLI or leave **Blueprint Path** at its default in the Dashboard.
+If you copied this example to the root of your own repository, remove both `rootDir` entries from the Blueprint before pushing your code. Omit `--path` in the CLI or leave **Blueprint Path** at its default in the Dashboard.
 
 Then add the webhook in GitHub: in your repository, **Settings > Webhooks > Add webhook**.
 
@@ -231,7 +231,20 @@ From `webhook-processing`, install the dependencies with `npm ci && npm run buil
 node --test tests/issue-flow.test.mjs
 ```
 
-The test stops a worker after saving its processing-time checkpoint to a fixture file. A fresh SDK context reads that checkpoint and finishes the summary with the original timestamp. Render's local task server supports tasks only.
+The test stops a worker after saving its processing-time checkpoint to a fixture file. A fresh SDK context reads that checkpoint and finishes the summary with the original timestamp.
+
+To run the flow locally with Render CLI 2.42.0, start the dev server in this directory:
+
+```sh
+render workflows dev --port 8208 -- node dist/issueFlow.js
+```
+
+In another terminal, start the flow and inspect the ID returned by the first command:
+
+```sh
+render workflows tasks runs start summarizeIssue --local --port 8208 --input '["acme/storefront",42,"opened"]' -o json
+render workflows tasks runs show <run-id> --local --port 8208 -o json
+```
 
 To receive signed fixtures against a hosted flow:
 

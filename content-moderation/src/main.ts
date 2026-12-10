@@ -135,7 +135,7 @@ const moderatePost = task(
   async function moderatePost(_ctx: TaskContext, post: Post): Promise<ModerationResult> {
     const result = { post_id: post.id ?? "unknown" };
 
-    if (!process.env.OPENAI_API_KEY) return { ...result, error: "OPENAI_API_KEY is not set" };
+    if (!process.env.OPENAI_API_KEY) throw new Error("OPENAI_API_KEY is not set");
     if (!post.text && !post.image_url) return { ...result, error: "Post has no text or image_url" };
 
     let moderation: OpenAI.Moderation;
@@ -187,7 +187,7 @@ const writeReviewNote = task(
   },
   async function writeReviewNote(_ctx: TaskContext, post: Post, reasons: Reason[]): Promise<NoteResult> {
     const result = { post_id: post.id ?? "unknown" };
-    if (!process.env.OPENAI_API_KEY) return { ...result, error: "OPENAI_API_KEY is not set" };
+    if (!process.env.OPENAI_API_KEY) throw new Error("OPENAI_API_KEY is not set");
 
     const flagged = reasons.map((r) => `${r.category} ${r.score} (from ${r.inputs.join("/")})`).join(", ");
     const lines = [`Post text: ${post.text || "(none)"}`];
@@ -251,7 +251,7 @@ task(
     const policy = { flag_threshold: FLAG_THRESHOLD, reject_threshold: REJECT_THRESHOLD };
 
     // Without a key every post would fail the same way, so stop here.
-    if (!process.env.OPENAI_API_KEY) return { model: MODERATION_MODEL, error: "OPENAI_API_KEY is not set" };
+    if (!process.env.OPENAI_API_KEY) throw new Error("OPENAI_API_KEY is not set");
 
     const limit = semaphore(MAX_CONCURRENT_POSTS);
 

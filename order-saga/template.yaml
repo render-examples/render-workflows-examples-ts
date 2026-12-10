@@ -7,7 +7,7 @@ description: Checkout flow that charges, ships, and refunds on failure, with che
 
 workflowsRoot: .
 
-renderBuildCommand: npm install && npm run build
+renderBuildCommand: npm install --include=dev && npm run build
 renderStartCommand: node dist/main.js
 
 nextSteps:

@@ -30,6 +30,7 @@ const MAX_MODEL_ATTEMPTS = Number(process.env.EXTRACTION_MAX_ATTEMPTS ?? "3");
 // Refuse to download more than this. Large files belong in object storage,
 // passed to the task as a URL.
 const MAX_PDF_BYTES = 20 * 1024 * 1024;
+const MAX_REDIRECTS = 5;
 
 // OpenAI errors that mean the request itself is wrong: unknown model, bad key,
 // invalid input. A retry can't fix them, so the task returns them as a result.
@@ -119,26 +120,54 @@ class PermanentError extends Error {
   }
 }
 
-async function download(url: string): Promise<Uint8Array> {
-  const response = await fetch(url, { signal: AbortSignal.timeout(30_000) });
-  if (!response.ok) {
-    // 408 and 429 can pass on their own, and so can 5xx: throw so the task retries.
-    const { status } = response;
-    if (status >= 400 && status < 500 && status !== 408 && status !== 429) {
-      throw new PermanentError("fetch_failed", `GET ${url} returned ${status}`);
+export async function download(source: string): Promise<Uint8Array> {
+  const hosts = (process.env.PDF_ALLOWED_HOSTS ?? "").split(",").map((host) => host.trim().toLowerCase());
+  const signal = AbortSignal.timeout(30_000);
+  let base: URL | undefined;
+  for (let hop = 0; ; hop++) {
+    let url: URL;
+    try {
+      url = new URL(source, base);
+    } catch {
+      throw new PermanentError("source_not_allowed", "Invalid PDF source URL");
     }
-    throw new Error(`GET ${url} returned ${status}`);
+    if (url.protocol !== "https:" || !hosts.includes(url.hostname) || url.port || url.username || url.password) {
+      throw new PermanentError("source_not_allowed", "Use HTTPS on a host listed in PDF_ALLOWED_HOSTS");
+    }
+
+    const response = await fetch(url, { signal, redirect: "manual" });
+    if ([301, 302, 303, 307, 308].includes(response.status)) {
+      await response.body?.cancel();
+      const location = response.headers.get("location");
+      if (!location || hop === MAX_REDIRECTS) {
+        throw new PermanentError("fetch_failed", "Missing redirect destination or too many redirects");
+      }
+      base = url;
+      source = location;
+      continue;
+    }
+    if (!response.ok) {
+      await response.body?.cancel();
+      const { status } = response;
+      const message = `PDF host returned HTTP ${status}`;
+      if (status === 408 || status === 429 || status >= 500) throw new Error(message);
+      throw new PermanentError("fetch_failed", message);
+    }
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    for await (const chunk of response.body ?? []) {
+      size += chunk.length;
+      if (size > MAX_PDF_BYTES) throw new PermanentError("too_large", `PDF exceeds ${MAX_PDF_BYTES} bytes`);
+      chunks.push(chunk);
+    }
+    const bytes = Buffer.concat(chunks, size);
+    return new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   }
-  const data = new Uint8Array(await response.arrayBuffer());
-  if (data.byteLength > MAX_PDF_BYTES) {
-    throw new PermanentError("too_large", `${url} is larger than ${MAX_PDF_BYTES} bytes`);
-  }
-  return data;
 }
 
 // Fetch the PDF a document reference points to.
 async function loadPdf(source: string): Promise<Uint8Array> {
-  if (source.startsWith("https://") || source.startsWith("http://")) {
+  if (/^[a-z][a-z0-9+.-]*:/i.test(source)) {
     return download(source);
   }
   const path = resolve(BASE_DIR, source);
@@ -347,7 +376,7 @@ task(
     retry: { maxRetries: 2, waitDurationMs: 2000, backoffScaling: 2 },
     timeoutSeconds: 300,
   },
-  // docRef is { document_id, source }, where source is an http(s) URL or a
+  // docRef is { document_id, source }, where source is an allowlisted HTTPS URL or a
   // path inside this folder. Pass references, not file contents: a task run's
   // arguments are capped at 4 MB.
   async function extractDocument(_ctx: TaskContext, docRef: DocRef): Promise<ExtractionResult> {
@@ -360,14 +389,14 @@ task(
       return { document_id: documentId, record: null, exceptions: [exception(code, null, message)] };
     };
 
-    if (!documentId || !source) {
+    if (!documentId || typeof source !== "string" || !source) {
       return failed("bad_input", "The input needs a document_id and a source");
     }
 
     const apiKey = process.env.OPENAI_API_KEY;
     if (!apiKey) return failed("config_error", "OPENAI_API_KEY is not set");
 
-    console.log(`[EXTRACT] ${documentId}: reading ${source}`);
+    console.log(`[EXTRACT] ${documentId}: reading PDF`);
     let pages: string[];
     try {
       pages = await readPages(await loadPdf(source));

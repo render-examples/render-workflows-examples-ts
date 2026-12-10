@@ -9,7 +9,8 @@
     "dev": "tsx src/main.ts"
   },
   "dependencies": {
-    "@renderinc/sdk": "1.11.0",
+    "@renderinc/sdk": "1.15.0",
+    "csv-parse": "6.2.1",
     "dotenv": "16.6.1"
   },
   "devDependencies": {
