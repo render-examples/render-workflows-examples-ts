@@ -19,7 +19,10 @@ const PORT = Number(process.env.PORT ?? "8000");
 const RUN_ID = /^trn-[a-z0-9]+$/;
 
 // Reads RENDER_API_KEY, or RENDER_USE_LOCAL_DEV to use the local task server.
-const render = new Render();
+const localUrl = process.env.RENDER_LOCAL_DEV_URL;
+const local = Boolean(localUrl) || ["1", "t", "T", "true", "TRUE", "True"].includes(process.env.RENDER_USE_LOCAL_DEV ?? "");
+const apiBase = local ? localUrl || "http://localhost:8120" : "https://api.render.com";
+const render = new Render({ useLocalDev: local });
 
 const app = express();
 app.use(express.json());
@@ -57,6 +60,26 @@ app.post("/jobs", async (req, res) => {
   res.status(202).location(`/jobs/${runId}`).json({ run_id: runId });
 });
 
+async function metadata(path: string) {
+  const response = await fetch(new URL(`/v1/${path}`, apiBase), {
+    headers: local ? {} : { Authorization: `Bearer ${process.env.RENDER_API_KEY}` },
+    signal: AbortSignal.timeout(10_000),
+    redirect: "error",
+  });
+  if (!response.ok) throw new Error(`Render metadata lookup returned ${response.status}`);
+  return response.json();
+}
+
+async function isReportTask(taskId: string): Promise<boolean> {
+  const task = await metadata(`tasks/${encodeURIComponent(taskId)}`);
+  if (task.name !== "buildReport") return false;
+  // The local task server serves one workflow and omits the workflow ID.
+  if (local) return true;
+  if (!task.workflowId) return false;
+  const workflow = await metadata(`workflows/${encodeURIComponent(task.workflowId)}`);
+  return workflow.slug === SLUG;
+}
+
 app.get("/jobs/:runId", async (req, res) => {
   const { runId } = req.params;
   if (!RUN_ID.test(runId)) {
@@ -67,6 +90,10 @@ app.get("/jobs/:runId", async (req, res) => {
   let details: Awaited<ReturnType<typeof render.workflows.getTaskRun>>;
   try {
     details = await render.workflows.getTaskRun(runId);
+    if (!(await isReportTask(details.taskId))) {
+      res.status(404).json({ detail: "No such job" });
+      return;
+    }
   } catch (error) {
     // Render answers 400 for a run ID it doesn't know.
     if (error instanceof ClientError && (error.statusCode === 400 || error.statusCode === 404)) {
@@ -102,4 +129,4 @@ app.use((error: Error & { status?: number }, _req: Request, res: Response, next:
   next(error);
 });
 
-app.listen(PORT, () => console.log(`[API] Listening on port ${PORT}`));
+export const server = app.listen(PORT, () => console.log(`[API] Listening on port ${PORT}`));
