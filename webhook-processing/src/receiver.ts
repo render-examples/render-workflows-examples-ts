@@ -13,7 +13,7 @@
  * It does no processing itself, so it answers in well under GitHub's
  * 10-second limit.
  */
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { signatureOk } from "./signature.js";
 import { Render } from "@renderinc/sdk";
 import express from "express";
 import { applySchema, db } from "./db.js";
@@ -33,16 +33,6 @@ if (!process.env.DATABASE_URL) throw new Error("DATABASE_URL is not set");
 
 // Reads RENDER_API_KEY, or RENDER_USE_LOCAL_DEV to use the local task server.
 const render = new Render();
-
-/** Check X-Hub-Signature-256: "sha256=" + the HMAC-SHA256 hex digest of the body. */
-function signatureOk(secret: string, body: Buffer, header: string | undefined): boolean {
-  if (!header) return false;
-  const expected = Buffer.from("sha256=" + createHmac("sha256", secret).update(body).digest("hex"));
-  const received = Buffer.from(header);
-  // timingSafeEqual takes the same time wherever the bytes differ, so the
-  // response time doesn't leak how much of a forged signature was right.
-  return expected.length === received.length && timingSafeEqual(expected, received);
-}
 
 const app = express();
 
