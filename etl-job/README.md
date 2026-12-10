@@ -9,18 +9,20 @@ A durable 3-stage ETL pipeline built with Render Workflows **Flows** and **Steps
 - Catchable `StepError` handling that preserves already-checkpointed extract and transform metrics (note: catching `StepError` marks the flow run itself `succeeded`; re-throw if you want failed-run alerting)
 - Deterministic replay (timestamps live inside steps, never directly in the flow body)
 
+The extract step returns a filename and SHA-256 digest. The transform step streams the CSV and verifies the digest before saving validation counts, up to 100 rejected rows, and aggregate statistics. Each worker needs the same version of the CSV. This example reads files bundled with the deployment.
+
 ## Flow structure
 
 ```
 runEtlPipeline (flow)
   ├── ctx.step("extractCsv")        reads sample_data.csv (retries: 2)
   ├── ctx.step("transformRecords")  validates & cleans all rows (retries: 2)
-  └── ctx.step("loadStatistics")    aggregates country/age metrics (retries: 2, catches StepError)
+  └── ctx.step("loadStatistics")    timestamps the aggregate report (retries: 2, catches StepError)
 ```
 
 ## Run locally
 
-Requires Node.js 18+ and the [Render CLI](https://render.com/docs/cli) (v2.42.0+ for local durable flows):
+Requires Node.js 18+ and the [Render CLI](https://render.com/docs/cli) (v2.37.0+ for local durable flows):
 
 ```bash
 npm install

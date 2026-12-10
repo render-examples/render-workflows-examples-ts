@@ -1,6 +1,10 @@
 import "dotenv/config";
-import { existsSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { createHash } from "node:crypto";
+import { createReadStream } from "node:fs";
+import { realpath } from "node:fs/promises";
+import { extname, isAbsolute, relative, resolve, sep } from "node:path";
+import { pipeline } from "node:stream/promises";
+import { parse } from "csv-parse";
 import {
   flow,
   StepError,
@@ -28,22 +32,6 @@ interface ValidatedRecord {
   warnings: string[];
 }
 
-interface TransformResult {
-  valid_records: ValidatedRecord[];
-  invalid_records: ValidatedRecord[];
-  total_processed: number;
-  valid_count: number;
-  invalid_count: number;
-  success_rate: number;
-}
-
-interface Statistics {
-  total_records: number;
-  country_distribution: Record<string, number>;
-  age_stats: { min: number; max: number; average: number; count: number } | Record<string, never>;
-  timestamp: string;
-}
-
 // Inline steps default to 0 retries; configure explicit retries for I/O or flaky stages.
 const STEP_RETRY: Retry = {
   maxRetries: 2,
@@ -51,42 +39,23 @@ const STEP_RETRY: Retry = {
   backoffScaling: 2.0,
 };
 
-// ---- Plain helpers run inline as checkpointed steps inside the flow ----
+const MAX_INVALID_EXAMPLES = 100;
+const MAX_REPORT_BYTES = 3_500_000;
 
-function extractCsvData(filePath: string): RawRecord[] {
-  console.log(`[EXTRACT] Reading CSV file: ${filePath}`);
-
-  const fullPath = resolve(filePath);
-  if (!existsSync(fullPath)) {
-    if (filePath !== "sample_data.csv") {
-      throw new Error(`Source CSV file not found: ${filePath}`);
-    }
-    console.warn(`[EXTRACT] File ${filePath} not found, using built-in sample data`);
-    return [
-      { id: "1", name: "Alice", email: "alice@example.com", age: "28", country: "USA" },
-      { id: "2", name: "Bob", email: "bob@example.com", age: "34", country: "Canada" },
-      { id: "3", name: "Charlie", email: "invalid-email", age: "invalid", country: "UK" },
-    ];
+async function csvPath(source: string) {
+  const root = await realpath(process.cwd());
+  const path = await realpath(resolve(root, source));
+  const local = relative(root, path);
+  if (local === ".." || local.startsWith(".." + sep) || isAbsolute(local) || extname(path).toLowerCase() !== ".csv") {
+    throw new Error("Choose a CSV in the workflow directory");
   }
+  return path;
+}
 
-  const content = readFileSync(fullPath, "utf-8");
-  const lines = content.trim().split("\n");
-  if (lines.length < 2) return [];
-
-  const headers = lines[0].split(",").map((h) => h.trim());
-  const records: RawRecord[] = [];
-
-  for (let i = 1; i < lines.length; i++) {
-    const values = lines[i].split(",").map((v) => v.trim());
-    const record: RawRecord = {};
-    headers.forEach((h, idx) => {
-      record[h] = values[idx];
-    });
-    records.push(record);
-  }
-
-  console.log(`[EXTRACT] Successfully extracted ${records.length} records`);
-  return records;
+async function extractCsvData(source: string) {
+  const digest = createHash("sha256");
+  for await (const chunk of createReadStream(await csvPath(source))) digest.update(chunk);
+  return { source, sha256: digest.digest("hex") };
 }
 
 function validateRecord(record: RawRecord): ValidatedRecord {
@@ -119,141 +88,74 @@ function validateRecord(record: RawRecord): ValidatedRecord {
   };
 }
 
-function transformBatch(records: RawRecord[]): TransformResult {
-  console.log(`[TRANSFORM] Validating ${records.length} records`);
+async function transformBatch(reference: { source: string; sha256: string }) {
+  const digest = createHash("sha256");
+  const input = createReadStream(await csvPath(reference.source));
+  const countries = new Map<string, number>();
+  const rejected: ValidatedRecord[] = [];
+  let valid = 0;
+  let invalid = 0;
+  let totalAge = 0;
+  let minAge = Infinity;
+  let maxAge = -Infinity;
 
-  const validRecords: ValidatedRecord[] = [];
-  const invalidRecords: ValidatedRecord[] = [];
-
-  for (const record of records) {
-    const validated = validateRecord(record);
-    if (validated.is_valid) {
-      validRecords.push(validated);
-    } else {
-      invalidRecords.push(validated);
+  input.on("data", (chunk) => digest.update(chunk));
+  await pipeline(input, parse({ columns: true, trim: true, skip_empty_lines: true, relax_column_count: true }), async (records) => {
+    for await (const record of records) {
+      const row = validateRecord(record);
+      if (!row.is_valid || row.age === null) {
+        invalid++;
+        if (rejected.length < MAX_INVALID_EXAMPLES) rejected.push(row);
+        continue;
+      }
+      valid++;
+      const country = row.country || "Unknown";
+      countries.set(country, (countries.get(country) ?? 0) + 1);
+      totalAge += row.age;
+      minAge = Math.min(minAge, row.age);
+      maxAge = Math.max(maxAge, row.age);
     }
-  }
+  });
+  if (digest.digest("hex") !== reference.sha256) throw new Error("Source CSV changed after extraction");
 
-  const result: TransformResult = {
-    valid_records: validRecords,
-    invalid_records: invalidRecords,
-    total_processed: records.length,
-    valid_count: validRecords.length,
-    invalid_count: invalidRecords.length,
-    success_rate: records.length > 0 ? validRecords.length / records.length : 0,
+  const total = valid + invalid;
+  const report = {
+    transform: {
+      valid_count: valid, invalid_count: invalid, success_rate: total ? valid / total : 0,
+      invalid_records: rejected, invalid_records_truncated: invalid > rejected.length,
+    },
+    statistics: {
+      total_records: valid, country_distribution: Object.fromEntries(countries),
+      age_stats: valid ? { min: minAge, max: maxAge, average: Math.round(totalAge / valid * 100) / 100, count: valid } : {},
+    },
   };
-
-  console.log(
-    `[TRANSFORM] Complete: ${result.valid_count} valid, ${result.invalid_count} invalid`,
-  );
-  return result;
+  if (Buffer.byteLength(JSON.stringify(report), "utf8") > MAX_REPORT_BYTES) {
+    throw new Error("Summary too large to checkpoint. Split the source CSV into smaller files.");
+  }
+  return report;
 }
 
-function computeStatistics(
-  validRecords: ValidatedRecord[],
-  simulateLoadFailure: boolean = false,
-): Statistics {
-  console.log(`[LOAD] Computing statistics for ${validRecords.length} records`);
-
-  if (simulateLoadFailure) {
-    throw new Error("Simulated destination outage during loadStatistics");
-  }
-
-  const timestamp = new Date().toISOString();
-  if (validRecords.length === 0) {
-    console.warn("[LOAD] No valid records to analyze");
-    return { total_records: 0, country_distribution: {}, age_stats: {}, timestamp };
-  }
-
-  const countryCounts: Record<string, number> = {};
-  for (const record of validRecords) {
-    const country = record.country || "Unknown";
-    countryCounts[country] = (countryCounts[country] ?? 0) + 1;
-  }
-
-  const ages = validRecords
-    .filter((r) => r.age !== null)
-    .map((r) => r.age as number);
-
-  const ageStats: Statistics["age_stats"] =
-    ages.length > 0
-      ? {
-          min: Math.min(...ages),
-          max: Math.max(...ages),
-          average: Math.round((ages.reduce((a, b) => a + b, 0) / ages.length) * 100) / 100,
-          count: ages.length,
-        }
-      : {};
-
-  const statistics: Statistics = {
-    total_records: validRecords.length,
-    country_distribution: countryCounts,
-    age_stats: ageStats,
-    timestamp,
-  };
-
-  console.log("[LOAD] Statistics computed successfully");
-  return statistics;
+function loadStatistics(statistics: Awaited<ReturnType<typeof transformBatch>>["statistics"], simulateLoadFailure: boolean) {
+  if (simulateLoadFailure) throw new Error("Simulated destination outage during loadStatistics");
+  return { ...statistics, timestamp: new Date().toISOString() };
 }
-
-// ---- Durable ETL Flow ----
 
 export const runEtlPipeline = flow(
   { name: "runEtlPipeline" },
-  async function runEtlPipeline(
-    ctx: FlowContext,
-    sourceFile: string = "sample_data.csv",
-    simulateLoadFailure: boolean = false,
-  ) {
-    console.log(`[PIPELINE] Starting ETL flow for ${sourceFile}`);
+  async function runEtlPipeline(ctx: FlowContext, sourceFile: string = "sample_data.csv", simulateLoadFailure: boolean = false) {
+    const reference = await ctx.step("extractCsv", extractCsvData, [sourceFile], { retry: STEP_RETRY });
+    const report = await ctx.step("transformRecords", transformBatch, [reference], { retry: STEP_RETRY });
+    const transform = report.transform;
+    const extract = { source: sourceFile, records_extracted: transform.valid_count + transform.invalid_count };
 
-    // Stage 1: Extract
-    const rawRecords = await ctx.step("extractCsv", extractCsvData, [sourceFile], {
-      retry: STEP_RETRY,
-    });
-
-    // Stage 2: Transform (validates all rows in-process as one checkpointed step)
-    const transformResult = await ctx.step("transformRecords", transformBatch, [rawRecords], {
-      retry: STEP_RETRY,
-    });
-
-    const extractSummary = {
-      records_extracted: rawRecords.length,
-      source: sourceFile,
-    };
-    const transformSummary = {
-      valid_count: transformResult.valid_count,
-      invalid_count: transformResult.invalid_count,
-      success_rate: transformResult.success_rate,
-      invalid_records: transformResult.invalid_records,
-    };
-
-    // Stage 3: Load (with catchable StepError handling if retries exhaust)
-    let statistics: Statistics;
     try {
-      statistics = await ctx.step(
-        "loadStatistics",
-        computeStatistics,
-        [transformResult.valid_records, simulateLoadFailure],
-        { retry: STEP_RETRY },
-      );
+      const statistics = await ctx.step("loadStatistics", loadStatistics, [report.statistics, simulateLoadFailure], {
+        retry: STEP_RETRY,
+      });
+      return { status: "success", extract, transform, load: { statistics }, completed_at: statistics.timestamp };
     } catch (error) {
       if (!(error instanceof StepError)) throw error;
-      console.error(`[PIPELINE] loadStatistics failed after retries: ${error.originalMessage}`);
-      return {
-        status: "load_failed",
-        error: error.originalMessage,
-        extract: extractSummary,
-        transform: transformSummary,
-      };
+      return { status: "load_failed", error: error.originalMessage, extract, transform };
     }
-
-    return {
-      status: "success",
-      extract: extractSummary,
-      transform: transformSummary,
-      load: { statistics },
-      completed_at: statistics.timestamp,
-    };
   },
 );
