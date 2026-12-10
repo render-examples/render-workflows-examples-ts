@@ -15,20 +15,18 @@ API Service (api-service/ — Express + Render Client SDK)
   ▼
 Workflow Service (workflow-service/ — flow())
   └── analyzeFile
-        ├── ctx.step("parseCsvData")
-        ├── ctx.step("calculateStatistics")
-        ├── ctx.step("identifyTrends")
-        └── ctx.step("generateInsights")
+        ├── ctx.step("summarizeCsv")
+        └── ctx.step("buildReport")
 ```
 
 ## What it shows
 
-- **Durable multi-stage Flow (`workflow-service/src/main.ts`)**: `analyzeFile` runs four checkpointed `ctx.step` stages with explicit retries (`STEP_RETRY`) and catchable `StepError` handling. *(In `@renderinc/sdk` 1.15.0+, independent steps like `calculateStatistics` and `identifyTrends` can also be awaited concurrently with `Promise.all`; this example keeps them sequential for parity with the Python repo.)*
+- **Durable multi-stage Flow (`workflow-service/src/main.ts`)**: `analyzeFile` runs two steps in sequence. `summarizeCsv` parses rows in memory and checkpoints column summaries. `buildReport` adds insights and returns the report.
 - **Web API → Flow Client SDK (`api-service/src/main.ts`)**:
   - `POST /analyze` calls `client.workflows.runFlow(...)` (passing an optional `X-Idempotency-Key` header), checks `run.status === "succeeded"`, and returns `flow_run_id` + results.
   - `POST /analyze/async` calls `client.workflows.startFlow(...)` and returns `202 Accepted` with `flow_run_id` and `poll_url`.
   - `GET /runs/:flowRunId` calls `client.workflows.getFlowRun(...)` to inspect run status and results.
-  - Uploads are capped at **1 MB** (`413 Payload Too Large`) so parsed JSON rows stay under the 4 MB step payload cap; for larger files, upload to object storage and pass a URL or key instead of raw CSV text.
+  - Uploads are capped at 1,000,000 bytes (HTTP 413). The synchronous endpoint returns HTTP 422 for a header-only CSV or a report too large to checkpoint.
 - **Blueprint deployment (`render.yaml`)**: Provisions both the `workflow` service and the `web` service, automatically wiring `WORKFLOW_SERVICE_SLUG` from the workflow service.
 
 Compare with [web-service-api](../web-service-api/) for a minimal two-service API backed by a standalone Task (`startTask`).
@@ -36,7 +34,7 @@ Compare with [web-service-api](../web-service-api/) for a minimal two-service AP
 ## Prerequisites
 
 - Node.js 20+
-- The [Render CLI](https://render.com/docs/cli) **2.42.0+** for local development
+- The [Render CLI](https://render.com/docs/cli) **2.37.0+** for local development
 
 ## Run locally
 
@@ -46,7 +44,7 @@ Compare with [web-service-api](../web-service-api/) for a minimal two-service AP
 cd workflow-service
 npm install
 npm run build
-render workflows dev -- node dist/main.js
+render workflows dev --port 8212 -- node dist/main.js
 ```
 
 ### 2. Start the API Service
@@ -57,7 +55,8 @@ In a second terminal:
 cd api-service
 npm install
 npm run build
-RENDER_USE_LOCAL_DEV=true npm start
+cp .env.example .env
+npm start
 ```
 
 ### 3. Upload a sample CSV

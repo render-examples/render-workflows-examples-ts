@@ -1,5 +1,5 @@
 import "dotenv/config";
-import { flow, StepError, type FlowContext, type Retry } from "@renderinc/sdk/workflows";
+import { flow, type FlowContext, type Retry } from "@renderinc/sdk/workflows";
 
 interface ParsedData {
   success: boolean;
@@ -43,7 +43,7 @@ const STEP_RETRY: Retry = {
 };
 
 // Keep checkpointed JSON well under Render's 4 MB step payload limit.
-const MAX_PARSED_BYTES = 3_500_000;
+const MAX_REPORT_BYTES = 3_500_000;
 
 function parseCsvData(fileContent: string): ParsedData {
   console.log("[PARSE] Starting CSV parsing");
@@ -72,23 +72,6 @@ function parseCsvData(fileContent: string): ParsedData {
       row_count: rows.length,
       parsed_at: new Date().toISOString(),
     };
-
-    const serializedBytes = Buffer.byteLength(JSON.stringify(result), "utf8");
-    if (serializedBytes > MAX_PARSED_BYTES) {
-      console.warn(
-        `[PARSE] Parsed JSON payload (${serializedBytes} bytes) exceeds ${MAX_PARSED_BYTES}-byte limit`,
-      );
-      return {
-        success: false,
-        error:
-          `Parsed CSV payload (${serializedBytes.toLocaleString()} bytes) exceeds the ` +
-          `${MAX_PARSED_BYTES.toLocaleString()}-byte step limit. Upload larger files to object ` +
-          "storage and pass a reference or summarize columns instead of rows.",
-        rows: [],
-        columns: headers,
-        row_count: rows.length,
-      };
-    }
 
     console.log(`[PARSE] Successfully parsed ${rows.length} rows with ${headers.length} columns`);
     return result;
@@ -128,8 +111,8 @@ function calculateStatistics(data: ParsedData): StatsResult {
   for (const col of numericColumns) {
     const values = numericData[col];
     statistics[col] = {
-      min: Math.min(...values),
-      max: Math.max(...values),
+      min: values.reduce((min, value) => Math.min(min, value), Infinity),
+      max: values.reduce((max, value) => Math.max(max, value), -Infinity),
       avg: values.reduce((a, b) => a + b, 0) / values.length,
       sum: values.reduce((a, b) => a + b, 0),
       count: values.length,
@@ -183,7 +166,7 @@ function identifyTrends(data: ParsedData): TrendsResult {
   };
 }
 
-function generateInsights(stats: StatsResult, trends: TrendsResult, metadata: ParsedData) {
+function generateInsights(stats: StatsResult, trends: TrendsResult, metadata: Pick<ParsedData, "row_count" | "columns">) {
   console.log("[INSIGHTS] Generating insights report");
 
   const keyFindings: { type: string; column: string; finding: string }[] = [];
@@ -225,51 +208,34 @@ function generateInsights(stats: StatsResult, trends: TrendsResult, metadata: Pa
   };
 }
 
-// Durable 4-stage CSV analysis Flow with checkpointed steps.
+function boundedReport<T extends { success: true }>(report: T): T | { success: false; error: string } {
+  if (Buffer.byteLength(JSON.stringify(report), "utf8") > MAX_REPORT_BYTES) {
+    return { success: false, error: "Analysis report is too large. Upload fewer columns or rows." };
+  }
+  return report;
+}
+
+function summarizeCsv(fileContent: string) {
+  const parsed = parseCsvData(fileContent);
+  if (!parsed.success) return { success: false as const, error: parsed.error ?? "Failed to parse CSV" };
+  return boundedReport({
+    success: true,
+    file_metadata: { row_count: parsed.row_count, columns: parsed.columns },
+    statistics: calculateStatistics(parsed),
+    trends: identifyTrends(parsed),
+  });
+}
+
+function buildReport(summary: Extract<ReturnType<typeof summarizeCsv>, { success: true }>, flowRunId: string) {
+  const insights = generateInsights(summary.statistics, summary.trends, summary.file_metadata);
+  return boundedReport({ ...summary, flow_run_id: flowRunId, insights, completed_at: insights.generated_at });
+}
+
 export const analyzeFile = flow(
   { name: "analyzeFile" },
   async function analyzeFile(ctx: FlowContext, fileContent: string) {
-    console.log("[ANALYZE_FILE] Starting durable file analysis flow");
-
-    try {
-      const parsedData = await ctx.step("parseCsvData", parseCsvData, [fileContent], {
-        retry: STEP_RETRY,
-      });
-
-      if (!parsedData.success) {
-        console.error("[ANALYZE_FILE] Failed to parse CSV data");
-        return { success: false, error: "Failed to parse CSV data", details: parsedData.error };
-      }
-
-      const stats = await ctx.step("calculateStatistics", calculateStatistics, [parsedData], {
-        retry: STEP_RETRY,
-      });
-
-      const trends = await ctx.step("identifyTrends", identifyTrends, [parsedData], {
-        retry: STEP_RETRY,
-      });
-
-      const insights = await ctx.step(
-        "generateInsights",
-        generateInsights,
-        [stats, trends, parsedData],
-        { retry: STEP_RETRY },
-      );
-
-      console.log("[ANALYZE_FILE] Analysis flow completed successfully");
-      return {
-        success: true,
-        flow_run_id: ctx.metadata.flowRunId,
-        file_metadata: { row_count: parsedData.row_count, columns: parsedData.columns },
-        statistics: stats,
-        trends,
-        insights,
-        completed_at: insights.generated_at,
-      };
-    } catch (error) {
-      if (!(error instanceof StepError)) throw error;
-      console.error(`[ANALYZE_FILE] Analysis stage failed: ${error.originalMessage}`);
-      return { success: false, error: error.originalMessage };
-    }
+    const summary = await ctx.step("summarizeCsv", summarizeCsv, [fileContent], { retry: STEP_RETRY });
+    if (!summary.success) return summary;
+    return await ctx.step("buildReport", buildReport, [summary, ctx.metadata.flowRunId], { retry: STEP_RETRY });
   },
 );

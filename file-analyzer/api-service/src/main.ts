@@ -3,7 +3,6 @@ import express from "express";
 import multer, { MulterError } from "multer";
 import { Render, ClientError, ServerError, AbortError } from "@renderinc/sdk";
 
-// 1 MB raw CSV -> ~3 MB parsed JSON, staying under Render's 4 MB step payload cap.
 const MAX_UPLOAD_BYTES = 1_000_000;
 
 const app = express();
@@ -100,36 +99,29 @@ app.post("/analyze", upload.single("file"), async (req, res) => {
 
     console.log(`Running flow ${flowIdentifier} for ${file.originalname} (key=${idempotencyKey ?? "none"})`);
 
-    if (isLocalDev()) {
-      const run = await client.workflows.runTask(flowIdentifier, [fileContent]);
-      if (run.status !== "completed" && run.status !== "succeeded") {
-        res.status(500).json({ detail: `Local flow run ${run.id} ended as ${run.status}: ${run.error}` });
-        return;
-      }
-      res.json({
-        flow_run_id: run.id,
-        status: run.status,
-        message: `File '${file.originalname}' analyzed successfully`,
-        result: run.results?.[0] ?? null,
-      });
-      return;
-    }
-
-    const run = await client.workflows.runFlow(
-      flowIdentifier,
-      [fileContent],
-      idempotencyKey ? { idempotencyKey } : undefined,
-    );
-    if (run.status !== "succeeded") {
+    const run = isLocalDev()
+      ? await client.workflows.runTask(flowIdentifier, [fileContent])
+      : await client.workflows.runFlow(
+          flowIdentifier, [fileContent], idempotencyKey ? { idempotencyKey } : undefined,
+        );
+    if (run.status !== "completed" && run.status !== "succeeded") {
       res.status(500).json({ detail: `Flow run ${run.id} ended as ${run.status}: ${run.error}` });
       return;
     }
-
+    const result = run.results?.[0];
+    if (!result || typeof result !== "object" || !("success" in result)) {
+      res.status(502).json({ detail: "Workflow returned no analysis report" });
+      return;
+    }
+    if (!result.success) {
+      res.status(422).json({ detail: "error" in result ? result.error : "Failed to analyze CSV" });
+      return;
+    }
     res.json({
       flow_run_id: run.id,
       status: run.status,
       message: `File '${file.originalname}' analyzed successfully`,
-      result: run.results?.[0] ?? null,
+      result,
     });
   } catch (error) {
     handleClientError(error, res);
@@ -213,7 +205,7 @@ app.get("/runs/:flowRunId", async (req, res) => {
 app.use((err: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
   if (err instanceof MulterError && err.code === "LIMIT_FILE_SIZE") {
     res.status(413).json({
-      detail: `CSV file exceeds the ${MAX_UPLOAD_BYTES.toLocaleString()}-byte upload limit (parsed rows must fit within the 4 MB workflow step payload cap).`,
+      detail: `CSV file exceeds the ${MAX_UPLOAD_BYTES.toLocaleString()}-byte upload limit.`,
     });
     return;
   }
