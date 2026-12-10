@@ -434,6 +434,8 @@ async function collectResults(
  * from recorded history on wake without re-submitting the batch.
  */
 export const enrichCsv = flow(
+  // Each execution attempt gets 30 minutes. Time suspended in ctx.sleep is excluded,
+  // and the flow resumes with a fresh timeout for its next attempt.
   { name: "enrichCsv", timeoutSeconds: 1800 },
   async function enrichCsv(ctx: FlowContext, csvUrl?: string | null) {
     const submitted = await ctx.step("submitBatch", submitBatch, [csvUrl ?? null], { retry: API_RETRY });
