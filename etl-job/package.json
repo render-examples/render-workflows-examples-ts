@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@renderinc/sdk": "1.15.0",
+    "csv-parse": "7.0.3",
     "dotenv": "16.6.1"
   },
   "devDependencies": {
