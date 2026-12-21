@@ -14,7 +14,7 @@
   },
   "dependencies": {
     "@renderinc/sdk": "1.15.0",
-    "openai": "7.66.0",
+    "openai": "7.71.0",
     "pg": "8.23.1",
     "unpdf": "2.2.3",
     "zod": "4.6.7"
